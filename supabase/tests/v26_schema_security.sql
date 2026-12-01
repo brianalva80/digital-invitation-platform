@@ -33,8 +33,8 @@ begin
 end $$;
 
 do $$
-declare admin_id uuid; account_a uuid; account_b uuid; member_a uuid; member_b uuid; member_c uuid;
- p1 uuid; p2 uuid; r uuid; g uuid; g2 uuid; d bytea;
+ declare admin_id uuid; account_a uuid; account_b uuid; member_a uuid; member_b uuid; member_c uuid; member_d uuid;
+ p1 uuid; p2 uuid; r uuid; g uuid; g2 uuid; g3 uuid; d bytea;
 begin
  insert into public.v26_admin_identities(auth_user_id) values(gen_random_uuid()) returning id into admin_id;
  insert into public.v26_client_accounts default values returning id into account_a;
@@ -46,8 +46,12 @@ begin
  insert into public.v26_client_memberships(account_id,auth_user_id) values(account_a,gen_random_uuid()) returning id into member_a;
  insert into public.v26_client_memberships(account_id,auth_user_id) values(account_a,gen_random_uuid()) returning id into member_b;
  insert into public.v26_client_memberships(account_id,auth_user_id) values(account_b,gen_random_uuid()) returning id into member_c;
+ -- A closed member can reactivate when a slot is still vacant.
+ update public.v26_client_memberships set status='closed' where id=member_b;
+ update public.v26_client_memberships set status='active' where id=member_b;
+ update public.v26_client_memberships set status='closed' where id=member_b;
+ insert into public.v26_client_memberships(account_id,auth_user_id) values(account_a,gen_random_uuid()) returning id into member_d;
  begin
-  update public.v26_client_memberships set status='closed' where id=member_b;
   update public.v26_client_memberships set status='active' where id=member_b;
   raise exception 'Membership reactivation exceeded cap';
  exception when check_violation then null; end;
@@ -60,12 +64,13 @@ begin
  update public.v26_invitation_projects set active_revision_id=r where id=p1;
  insert into public.v26_invitation_quotas(project_id,granted_slots,issued_slots) values(p1,2,1);
  insert into public.v26_registered_guests(project_id,display_name,normalized_name) values(p1,'Fictional Guest','fictional guest') returning id into g;
+ insert into public.v26_registered_guests(project_id,display_name,normalized_name) values(p1,'Digest Fixture Guest','digest fixture guest') returning id into g3;
  insert into public.v26_guest_tokens(guest_id,project_id,lookup_hmac_sha256,token_ciphertext,encryption_key_version,encryption_nonce)
   values(g,p1,decode(repeat('b',64),'hex'),decode(repeat('c',64),'hex'),1,decode(repeat('d',24),'hex'));
  d:=decode(repeat('b',64),'hex');
  begin
   insert into public.v26_guest_tokens(guest_id,project_id,lookup_hmac_sha256,token_ciphertext,encryption_key_version,encryption_nonce)
-   values(g,p1,d,decode(repeat('c',64),'hex'),1,decode(repeat('d',24),'hex'));
+   values(g3,p1,d,decode(repeat('c',64),'hex'),1,decode(repeat('d',24),'hex'));
   raise exception 'Duplicate digest accepted';
  exception when unique_violation then null; end;
  begin

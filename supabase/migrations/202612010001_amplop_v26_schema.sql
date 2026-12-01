@@ -15,7 +15,7 @@ create table public.v26_client_memberships (
  id uuid primary key default gen_random_uuid(), account_id uuid not null references public.v26_client_accounts(id) on delete restrict,
  auth_user_id uuid not null unique, role text not null default 'client' check(role='client'),
  status text not null default 'active' check(status in ('active','suspended','closed')),
- created_at timestamptz not null default now(), unique(account_id,auth_user_id)
+ created_at timestamptz not null default now(), unique(account_id,auth_user_id), unique(id,account_id)
 );
 create index v26_client_memberships_account_idx on public.v26_client_memberships(account_id);
 create table public.v26_invitation_projects (
