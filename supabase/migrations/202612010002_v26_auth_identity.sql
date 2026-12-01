@@ -25,6 +25,11 @@ begin
     raise exception 'Identity unavailable' using errcode = '28000';
   end if;
 
+  if exists (select 1 from public.v26_admin_identities a where a.auth_user_id = actor_id)
+     and exists (select 1 from public.v26_client_memberships m where m.auth_user_id = actor_id) then
+    raise exception 'Identity unavailable' using errcode = '28000';
+  end if;
+
   return query
   select 'admin'::text, a.id, null::uuid, null::uuid, null::uuid
     from public.v26_admin_identities a
@@ -40,6 +45,13 @@ begin
    where m.auth_user_id = actor_id
      and m.status = 'active'
      and p.status in ('draft', 'published');
+
+  if (select count(*) from public.v26_client_memberships m
+      join public.v26_client_accounts c on c.id = m.account_id and c.status = 'active'
+      join public.v26_invitation_projects p on p.account_id = c.id
+      where m.auth_user_id = actor_id and m.status = 'active' and p.status in ('draft', 'published')) <> 1 then
+    raise exception 'Identity unavailable' using errcode = '28000';
+  end if;
 
   if not found then
     raise exception 'Identity unavailable' using errcode = '28000';

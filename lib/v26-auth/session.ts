@@ -17,7 +17,7 @@ export type Identity = {
   projectId?: string;
 };
 
-type SessionPayload = { version: 1; accessToken: string; refreshToken: string; expiresAt: number };
+type SessionPayload = { version: 1; accessToken: string; refreshToken: string; expiresAt: number; absoluteExpiresAt: number };
 
 function key() {
   const secret = process.env.V26_SESSION_ENCRYPTION_KEY;
@@ -29,9 +29,9 @@ function key() {
 
 function supabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) throw new Error('Authentication is not configured');
-  return createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !publishableKey) throw new Error('Authentication is not configured');
+  return createClient(url, publishableKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
 }
 
 function seal(value: SessionPayload) {
@@ -50,7 +50,8 @@ function open(value: string): SessionPayload | null {
     decipher.setAAD(Buffer.from(COOKIE));
     decipher.setAuthTag(bytes.subarray(12, 28));
     const payload = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString()) as SessionPayload;
-    if (payload.version !== 1 || typeof payload.accessToken !== 'string' || typeof payload.refreshToken !== 'string' || !Number.isInteger(payload.expiresAt) || payload.expiresAt <= Math.floor(Date.now() / 1000)) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.version !== 1 || typeof payload.accessToken !== 'string' || typeof payload.refreshToken !== 'string' || !Number.isInteger(payload.expiresAt) || !Number.isInteger(payload.absoluteExpiresAt) || payload.absoluteExpiresAt <= now || payload.absoluteExpiresAt - payload.expiresAt > MAX_AGE || payload.absoluteExpiresAt < payload.expiresAt) return null;
     return payload;
   } catch {
     return null;
@@ -62,12 +63,23 @@ export function attachClearedSessionCookie(response: NextResponse) {
 }
 
 export function attachSessionCookie(response: NextResponse, accessToken: string, refreshToken: string, expiresAt: number) {
-  response.cookies.set(COOKIE, seal({ version: 1, accessToken, refreshToken, expiresAt: Math.min(expiresAt, Math.floor(Date.now() / 1000) + MAX_AGE) }), {
-    httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: MAX_AGE,
+  const absoluteExpiresAt = Math.floor(Date.now() / 1000) + MAX_AGE;
+  response.cookies.set(COOKIE, seal({ version: 1, accessToken, refreshToken, expiresAt, absoluteExpiresAt }), {
+    httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: Math.max(0, absoluteExpiresAt - Math.floor(Date.now() / 1000)),
   });
 }
 
 export type AuthCheck = { identity: Identity | null; clearCookie?: boolean; rotated?: SessionPayload };
+
+const refreshLocks = new Map<string, Promise<unknown>>();
+async function serializeRefresh<T>(token: string, work: () => Promise<T>): Promise<T> {
+  const pending = refreshLocks.get(token);
+  if (pending) return pending as Promise<T>;
+  const flight = work();
+  refreshLocks.set(token, flight);
+  try { return await flight; }
+  finally { if (refreshLocks.get(token) === flight) refreshLocks.delete(token); }
+}
 
 export async function inspectSession(): Promise<AuthCheck> {
   const jar = await cookies();
@@ -82,13 +94,13 @@ export async function inspectSession(): Promise<AuthCheck> {
   let expiresAt = payload.expiresAt;
   let { data: userData, error: userError } = await client.auth.getUser(accessToken);
   let rotated: SessionPayload | undefined;
-  if (userError && expiresAt <= Math.floor(Date.now() / 1000) + 60) {
-    const refreshed = await client.auth.refreshSession({ refresh_token: refreshToken });
+  if (expiresAt <= Math.floor(Date.now() / 1000) + 60) {
+    const refreshed = await serializeRefresh(refreshToken, () => client.auth.refreshSession({ refresh_token: refreshToken }));
     if (refreshed.error || !refreshed.data.session) return { identity: null, clearCookie: true };
     accessToken = refreshed.data.session.access_token;
     refreshToken = refreshed.data.session.refresh_token;
     expiresAt = refreshed.data.session.expires_at ?? Math.floor(Date.now() / 1000) + refreshed.data.session.expires_in;
-    rotated = { version: 1, accessToken, refreshToken, expiresAt };
+    rotated = { version: 1, accessToken, refreshToken, expiresAt, absoluteExpiresAt: payload.absoluteExpiresAt };
     ({ data: userData, error: userError } = await client.auth.getUser(accessToken));
   }
   if (userError || !userData.user || userData.user.is_anonymous) return { identity: null, clearCookie: true };
@@ -99,9 +111,11 @@ export async function inspectSession(): Promise<AuthCheck> {
   if (error || !Array.isArray(data) || data.length !== 1) return { identity: null, clearCookie: true };
   const row = data[0] as Record<string, unknown>;
   if (row.identity_kind === 'admin' && typeof row.admin_identity_id === 'string' && uuid.test(row.admin_identity_id)) {
+    if (rotated) await persistRotatedSession(rotated);
     return { identity: { kind: 'admin', userId: userData.user.id, adminIdentityId: row.admin_identity_id }, rotated };
   }
   if (row.identity_kind === 'client' && [row.account_id, row.membership_id, row.project_id].every(v => typeof v === 'string' && uuid.test(v as string))) {
+    if (rotated) await persistRotatedSession(rotated);
     return { identity: { kind: 'client', userId: userData.user.id, accountId: row.account_id as string, membershipId: row.membership_id as string, projectId: row.project_id as string }, rotated };
   }
   return { identity: null, clearCookie: true };
@@ -109,12 +123,31 @@ export async function inspectSession(): Promise<AuthCheck> {
 
 export async function currentIdentity(): Promise<Identity | null> {
   const checked = await inspectSession();
-  if (checked.rotated) return null;
   return checked.identity;
 }
 
+async function persistRotatedSession(session: SessionPayload) {
+  // A Server Component render may be read-only; proxy.ts persists its rotation.
+  try {
+    const jar = await cookies();
+    jar.set(COOKIE, seal(session), { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: Math.max(0, session.absoluteExpiresAt - Math.floor(Date.now() / 1000)) });
+  } catch { /* Middleware/route response owns persistence where render is read-only. */ }
+}
+
 export function attachRotatedSessionCookie(response: NextResponse, session: SessionPayload) {
-  response.cookies.set(COOKIE, seal({ ...session, expiresAt: Math.min(session.expiresAt, Math.floor(Date.now() / 1000) + MAX_AGE) }), { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: MAX_AGE });
+  response.cookies.set(COOKIE, seal(session), { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: Math.max(0, session.absoluteExpiresAt - Math.floor(Date.now() / 1000)) });
+}
+
+export async function revokeCurrentSession() {
+  const raw = (await cookies()).get(COOKIE)?.value;
+  const payload = raw ? open(raw) : null;
+  if (!payload) return;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!serviceKey || !url) throw new Error('Authentication is not configured');
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const { error } = await admin.auth.admin.signOut(payload.accessToken);
+  if (error) throw new Error('Unable to revoke session');
 }
 
 export async function identityForUser(userId: string): Promise<Identity | null> {
