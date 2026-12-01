@@ -1,14 +1,16 @@
 # AMPLOP — active project instructions (V26)
 
 ## Current scope and precedence
-AMPLOP is transitioning from V25 self-service SaaS to an admin-managed digital wedding invitation service. V26.4 Client Invitation Sharing Tool is the only currently authorized milestone. Preserve completed V26.2 portfolio visuals and functionality and all completed V26.3 fixes. Do not deploy, commit, or push. Do not change historical V25 application source, dependencies, migrations, or reference assets; preserve V25 functionality and artifacts. Preserve the five approved designs, assets, animations, music, and original V14 rendering engine. Keep `reference/v16/` immutable and do not edit generated `public/demo/studio-v14.html`; reuse existing engine, assets, and components in an independent `admin-studio/`. Read `reference/v16/AGENTS.md` for compatible design, security, and test guardrails.
+AMPLOP is an admin-managed digital wedding invitation service, not self-service SaaS. V26.5.0 Architecture & Guest Management Foundation authorizes documentation only: update this file and `V26_SCOPE.md`, and maintain the three V26.5 design documents. No application code, migration, service, configuration, build, deployment, commit, or push is authorized. Preserve completed V26.1–V26.4 work and historical V25 source, dependencies, migrations, and artifacts. Preserve the five approved designs, assets, animations, music, IndexedDB storage, standalone export, and original V14 rendering engine. Keep `reference/v16/` immutable and do not edit generated `public/demo/studio-v14.html`; reuse existing engine/assets in independent `admin-studio/`. Read `reference/v16/AGENTS.md` for compatible security and testing guardrails. Follow `V26_SCOPE.md` and the V26.5 architecture/design documents for planning; later implementation milestones require explicit authorization.
 
 ## Product boundaries
 - Public visitors browse five invitation portfolios, open interactive demos, select a design, and order only through WhatsApp `6285786755308`. They have no registration, login, or editing capability.
 - The business owner uses a private, local Admin Studio to create independent client projects, edit invitation content, save/reopen drafts, preview, revise, export, and deploy completed invitations to Vercel. Admin Studio and private drafts must not enter public deployment artifacts.
-- Paying clients receive completed invitations via WhatsApp and use a sharing tool to enter guest names, generate personalized URLs/messages, copy links, and share through WhatsApp. Clients cannot edit design or wedding content.
-- Invited guests view the personalized published invitation and its supported interactions, but cannot edit invitation content.
-- No customer authentication, Midtrans, public invitation builder, customer wedding planner, or Supabase dependency for the initial release. Do not claim online RSVP works without a backend. Do not introduce dependencies unless a later authorized milestone requires them.
+- The admin creates client accounts, controls invitation quotas, publishes/revises invitations, and manages client access. Admin-only quota changes are audited.
+- Clients access only their own guest dashboard, manage guest names and associated phone numbers, and distribute unique personalized links. They cannot edit wedding content/design or increase quota.
+- Each issued guest has a random opaque token bound to one guest and one published project. Guest links are bearer links, not identity verification; only the token's guest context is returned publicly.
+- Do not promise automatic delivery/read tracking or online RSVP without verified backend integration. WhatsApp sharing is client-initiated and sent status is manual.
+- No public invitation builder, customer wedding planner, or Midtrans integration. Supabase/Vercel backend integration is planned, not implemented or provisioned by V26.5.0.
 
 ## Usage Optimization Protocol (owner supplied)
 - Prioritize minimal token consumption without compromising quality.
@@ -27,6 +29,8 @@ AMPLOP is transitioning from V25 self-service SaaS to an admin-managed digital w
 
 ## Engineering and security rules
 - Treat every client project as isolated. Guest names and all other external input are untrusted: validate and contextually encode values; prevent HTML/script injection; construct personalized URLs with safe URL encoding. Do not allow arbitrary user HTML, CSS, or unsafe URLs.
+- Enforce guest quotas in an atomic server/database transaction. Issued slots are not freed by delete, revocation, or recipient replacement; only an explicit audited admin quota increase changes capacity.
+- Keep service-role credentials server-only. Authenticate clients server-side and apply least privilege/RLS; public guest resolution must not expose lists, phone numbers, or other guest records.
 - Preserve stable invitation URLs across content revisions. Do not treat hidden routes or `noindex` as access control. Keep editors and private drafts out of public deployment artifacts; use a protected local/private boundary for Admin Studio.
 - Keep V14 as the immutable visual/rendering reference. Preserve the five distinct designs and their approved assets, signature animations, native scrolling, skip/replay, reduced-motion behavior, music interaction constraints, and per-template customization when relevant to an authorized task.
 - Use existing project scripts and dependencies; avoid dependency or lockfile changes unless specifically required and authorized. Do not apply SQL drafts automatically. Do not expose credentials in browser bundles, logs, `NEXT_PUBLIC` variables, or committed files.
@@ -36,4 +40,4 @@ AMPLOP is transitioning from V25 self-service SaaS to an admin-managed digital w
 - Preserve user changes. Make small, reversible patches. Never force-push, reset, or clean. Stop on conflicting requirements, destructive migration, unknown entitlement rules, or inaccessible repositories; report the concrete blocker.
 
 ## Milestone control
-Follow `V26_SCOPE.md` as the roadmap and acceptance record. Work only on V26.4 Client Invitation Sharing Tool. Keep Admin Studio local-only, bound to 127.0.0.1, and outside all public artifacts, including `portfolio/`. Never serve the repository root. Keep demos fictional; exported invitations must not claim RSVP works. Do not begin V26.5 or later milestones without owner approval.
+Follow `V26_SCOPE.md` as the roadmap and acceptance record. V26.5.0 is documentation-only; stop after its authorized deliverables. Keep Admin Studio local-only, bound to 127.0.0.1, and outside all public artifacts, including `portfolio/`. Never serve the repository root. Keep demos fictional; exported invitations must not claim RSVP works. Do not implement V26.5 integration or later milestones without explicit owner approval.

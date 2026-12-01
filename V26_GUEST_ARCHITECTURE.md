@@ -1,0 +1,73 @@
+# V26 Guest Architecture
+
+Status: proposed architecture for V26.5.0; documentation only. No endpoint, database, identity provider, or hosting service is created by this document.
+
+## Product and boundaries
+
+AMPLOP remains admin-managed. The public portfolio has five approved designs and WhatsApp-only ordering. The owner retains the private loopback-only Admin Studio, IndexedDB drafts, V14 renderer, and standalone HTML export. A deployed client site contains only the completed invitation runtime and its public assets. Client dashboard, Admin Studio, drafts, guest lists, and phone numbers are separate protected surfaces and are never bundled into that site.
+
+| Role | Allowed | Denied |
+|---|---|---|
+| Public visitor | Browse five designs; initiate WhatsApp order | Account, editing, client/guest data |
+| Admin | Create/disable client access; bind published project; set/increase quota; manage/publish/revise invitation; revoke guests; inspect audit trail | Unlogged privileged changes |
+| Client | Access own dashboard/project; add/import/edit guests and phone; search/filter; preview/copy/share individual link/message; manually mark sent | Other projects' data; wedding/design edits; quota increases; token administration beyond approved revoke workflow |
+| Guest/bearer-link holder | Resolve one active token to its guest label and invitation | Identity assertion, guest list, phone numbers, editing, other guest records |
+
+## Components and flow
+
+1. **Admin Studio (local/private):** authoring remains in IndexedDB. The owner exports a validated completed project through the existing standalone HTML path and separately publishes a version through a protected admin backend operation. Never expose Studio, backups, IndexedDB contents, or drafts in a public Vercel artifact.
+2. **Client dashboard (protected Vercel app):** authenticated requests reach same-origin API routes. The server verifies the Supabase access token with Auth, obtains actor/project membership from trusted records, validates input, and executes narrowly granted database operations. Do not accept client-supplied actor IDs as authority.
+3. **Supabase:** Auth provides client identity; relational records are project-scoped, RLS enabled, and denied by default. Prefer no direct browser table grants. Backend routes use server-only credentials and pass verified identity into narrowly scoped RPCs; RPCs independently check role/membership. Service-role keys never enter browser bundles, logs, URLs, or public variables.
+4. **Published invitation site:** one stable site/origin per client project. `GET /g/{token}` is a server route (or equivalent Vercel function) that validates the token, checks active publication and revocation, resolves current guest name plus published revision, then composes a safe response using the existing static V14 output. It returns no list or phone data. Avoid client-side Supabase token lookup.
+
+## Token and revision behavior
+
+Generate at least 256 bits of cryptographic randomness on the server; encode URL-safe without padding. Store a keyed digest (HMAC-SHA-256 using a server-only secret) rather than the bearer token where practical; compare fixed-format digests safely. The resolver maps one digest to exactly one guest and one project. Use `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `X-Robots-Tag: noindex, nofollow`; these headers reduce leakage but do not make the link identity proof or access control against forwarding. Redact token paths from application, proxy, and analytics logs. Never put phone numbers in URLs.
+
+Name edits change only the guest display name, not token identity. Content revisions update the current published snapshot behind the same project site; valid tokens continue working. Revocation disables the token immediately. A revoked/deleted recipient is not reactivated by editing. Replacement receives a newly registered guest and new token, and consumes another slot. Issued quota is lifetime allocation: deleting a guest, revoking a token, replacing a recipient, or marking a message sent does not decrement consumed slots. This prevents recycling/bypass; only an audited admin quota increase creates additional capacity. Treat name/phone duplicate warnings as advisory, not identity or authorization checks.
+
+## Static HTML, rendering, audio, and CSP
+
+The current V26.4 ZIP is an offline/static convenience artifact: it derives `?to=NAME` in browser code, has no server authorization or quota, and must not be described as secure distribution. Retain it as a completed historical V26.4 artifact, but do not use it for issued production links after tokenized publication is implemented.
+
+For hosted invitations, preserve the exported V14 markup and its animation/audio runtime. Prefer a same-origin server route that validates `/g/{token}` and returns the completed HTML with only the already-supported guest context safely inserted into the canonical data before rendering, or serves a generic static shell that obtains the guest context from a same-origin, no-store endpoint before starting the existing runtime. Choose one in implementation after CSP and renderer tests; never interpolate raw names into executable JavaScript/HTML. Contextual encoding and strict schema validation are mandatory. Keep audio interaction constraints and reduced-motion behavior unchanged. Do not loosen CSP to permit arbitrary inline code, remote assets, or `unsafe-eval`; if the current export requires inline scripts/styles, use a per-response nonce/hash or retain an established tested CSP-compatible response strategy. Do not use an iframe sandbox change that breaks audio/user interaction. No token should be sent to third-party media/analytics via referrer.
+
+Standalone `.html` export remains self-contained and useful offline, but cannot validate a server token and must not contain real guest lists/tokens/phones. Tokenized access requires HTTP(S) to the protected server boundary. No online RSVP is promised by this design.
+
+## Proposed backend operations
+
+All routes are same-origin HTTPS and rate-limited. Require CSRF protection for cookie-based sessions; if using bearer sessions, validate issuer/audience/expiry server-side. Responses use bounded JSON, generic not-found errors for cross-tenant identifiers, and no-store for personal data.
+
+| Endpoint | Authorization and behavior |
+|---|---|
+| `GET /api/client/project` | Authenticated active client; return only its project summary, quota and counts |
+| `GET /api/client/guests?q=&status=` | Own project only; paginated bounded results; phone visible only to authorized client |
+| `POST /api/client/guests` | Own project; validate guest/phone; atomic single-slot allocation and token creation |
+| `POST /api/client/guests/import` | Own project; strict CSV schema/size/row limits; duplicate report; all-or-nothing quota reservation and inserts |
+| `PATCH /api/client/guests/{id}` | Own project; optimistic version check; allowed name/phone changes; preserve token |
+| `POST /api/client/guests/{id}/revoke` | Own project policy; revoke token without restoring quota; audit action |
+| `POST /api/client/guests/{id}/sent` | Own project; explicitly set/clear manual status and timestamp; never imply delivery confirmation |
+| `GET /api/client/guests/export` | Own project; bounded CSV with spreadsheet-formula neutralization; no token export by default |
+| `GET /api/client/guests/{id}/preview` | Own project; return/redirect to that guest's token URL without exposing other records |
+| `POST /api/admin/projects` | Admin only; create project/access binding and initial quota in audited transaction |
+| `PATCH /api/admin/projects/{id}/quota` | Admin only; positive audited increase; no client-accessible equivalent or decrease below consumed slots |
+| `POST /api/admin/projects/{id}/publish` | Admin only; validate/publish completed immutable revision and stable site mapping |
+| `GET /g/{token}` | Public bearer resolution only; current active project revision and one guest context; no list/phone |
+
+WhatsApp links are client-generated using a fixed `https://wa.me/` origin and validated digits; message text is URL-encoded. No provider API or automatic delivery/read tracking is implied.
+
+## Authentication and isolation
+
+Use Supabase Auth for client identity, with verified email/phone enrollment policy and recovery/disable process still to be decided. An alternative server-verified credential model requires explicit approval and equivalent revocation, MFA/admin controls, session rotation, and audit. Map `auth.uid()` to a client membership/project; do not equate an Auth user ID to project ownership. Enforce project membership in route and database/RPC. RLS is enabled on every new private table, policies default-deny, and browser roles receive no guest/token/phone access unless a reviewed policy explicitly requires it. Public token resolution is a narrowly scoped server RPC/service operation returning a minimal projection, not a broad RLS grant.
+
+## Privacy and operations
+
+Names, phone numbers, guest tokens, and send status are personal data. Collect only needed fields; restrict dashboard access; encrypt transport and rely on managed at-rest protection; define retention, deletion, export, support access, breach response, and client offboarding before launch. Avoid PII in logs/metrics/errors; never put phone/name into analytics, QR third-party services, or token URLs. CSV imports and exports are sensitive downloads; protect with authorization, no-store, formula neutralization, and short-lived responses. Audit actor, project, operation, affected IDs, timestamp, and safe before/after metadata; do not log full phone/token or message content.
+
+## V25 compatibility
+
+See `V26_GUEST_DATABASE_DESIGN.md`. Existing V25 guest tokens are 64-hex bearer values scoped to `amplop_weddings`, with guest seats, RSVP, check-in and paid publication assumptions. They are not suitable as the new quota ledger without a reviewed migration/identity mapping. Keep all six historical migrations and V25 behavior immutable. Do not expose existing service-role RPCs as a shortcut. V20 single-user workspace ownership and V21 paid-order dependency conflict with admin-managed client accounts and non-Midtrans ordering. Reuse only validated V14 content shape/rendering and compatible auth primitives after security review.
+
+## Gate
+
+V26.5.0 delivers this proposal only. Implementation and production readiness require separately authorized milestones, additive migrations, threat model, synthetic staging data, concurrent quota tests, RLS/RPC review, CSP/browser/audio/reduced-motion tests, deployment artifact inspection, backup/restore and rollback rehearsal, and explicit privacy/business-policy decisions.
