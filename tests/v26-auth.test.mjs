@@ -1,10 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createCipheriv, createHmac, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createRequire } from 'node:module';
+import ts from 'typescript';
 import { spawnSync } from 'node:child_process';
+import { runInNewContext } from 'node:vm';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+function loadSessionHelpers() {
+  const source = read('lib/v26-auth/session.ts');
+  const start = source.indexOf('const COOKIE =');
+  const end = source.indexOf('export async function revokeCurrentSession');
+  const helperSource = `${source.slice(start, source.indexOf('export type AuthCheck'))}${source.slice(source.indexOf('export function rotatedCookieHeader'), end)}`.replace(/export /g, '');
+  const executable = `${helperSource}\n;({ open, createLoginInitiation, validLoginInitiation, rotatedCookieHeader });`;
+  const js = ts.transpile(executable, { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 });
+  return runInNewContext(js, { require: createRequire(import.meta.url), process, Buffer, Date, console, createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual });
+}
 
 function runNode(source) {
   const result = spawnSync(process.execPath, ['--input-type=commonjs', '-e', source], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
@@ -34,8 +47,59 @@ test('refresh rotation retains the original absolute session deadline', () => {
   const session = read('lib/v26-auth/session.ts');
   assert.match(session, /absoluteExpiresAt:\s*payload\.absoluteExpiresAt/);
   assert.match(session, /maxAge:\s*Math\.max\(0, session\.absoluteExpiresAt/);
-  assert.match(session, /const absoluteExpiresAt = Math\.floor\(Date\.now\(\) \/ 1000\) \+ MAX_AGE/);
+  assert.match(session, /absoluteExpiresAt = Math\.floor\(Date\.now\(\) \/ 1000\) \+ MAX_AGE/);
   assert.match(session, /if \(pending\) return pending as Promise<T>/);
+});
+
+test('session opening accepts a refreshed token expiry beyond the absolute deadline while enforcing the deadline', () => {
+  const helpers = loadSessionHelpers();
+  process.env.V26_SESSION_ENCRYPTION_KEY = randomBytes(32).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const key = Buffer.from(process.env.V26_SESSION_ENCRYPTION_KEY, 'base64url');
+  const seal = payload => {
+    const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(Buffer.from('amp_v26_session'));
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+  };
+  const base = { version: 1, accessToken: 'access', refreshToken: 'refresh', expiresAt: now + 7200, absoluteExpiresAt: now + 3600 };
+  assert.equal(helpers.open(seal(base)).expiresAt, base.expiresAt);
+  assert.equal(helpers.open(seal({ ...base, absoluteExpiresAt: now - 1 })), null);
+});
+
+test('login initiation is signed, time limited, email bound and callback cookie scoped', () => {
+  const session = read('lib/v26-auth/session.ts');
+  const callback = read('app/api/v26/auth/callback/route.ts');
+  process.env.V26_SESSION_ENCRYPTION_KEY = randomBytes(32).toString('base64url');
+  const helpers = loadSessionHelpers();
+  const initiation = helpers.createLoginInitiation('owner@example.test');
+  assert.equal(helpers.validLoginInitiation(initiation, 'OWNER@example.test'), true);
+  assert.equal(helpers.validLoginInitiation(initiation, 'other@example.test'), false);
+  assert.equal(helpers.validLoginInitiation(`${initiation.slice(0, -1)}x`, 'owner@example.test'), false);
+  const expired = `${Math.floor(Date.now() / 1000) - 1}.${initiation.split('.')[1]}.${initiation.split('.')[2]}`;
+  assert.equal(helpers.validLoginInitiation(expired, 'owner@example.test'), false);
+  assert.match(session, /maxAge: 15 \* 60/);
+  assert.match(session, /path: '\/api\/v26\/auth\/callback'/);
+  assert.match(callback, /validLoginInitiation\(initiation, tokenEmail\)/);
+});
+
+test('proxy excludes login and forwards a rotated session cookie to downstream rendering', () => {
+  const proxy = read('proxy.ts');
+  process.env.V26_SESSION_ENCRYPTION_KEY = randomBytes(32).toString('base64url');
+  const helpers = loadSessionHelpers();
+  const header = helpers.rotatedCookieHeader('theme=dark; amp_v26_session=stale', { version: 1, accessToken: 'fresh', refreshToken: 'fresh-refresh', expiresAt: 2000000000, absoluteExpiresAt: 2000000001 });
+  assert.match(header, /theme=dark/);
+  assert.equal((header.match(/amp_v26_session=/g) || []).length, 1);
+  assert.doesNotMatch(header, /stale/);
+  assert.match(proxy, /pathname === '\/client\/login'/);
+});
+
+test('logout requests current-session revocation and reports an upstream failure', () => {
+  const session = read('lib/v26-auth/session.ts');
+  const logout = read('app/api/v26/auth/logout/route.ts');
+  assert.match(session, /admin\.auth\.admin\.signOut\(payload\.accessToken, 'local'\)/);
+  assert.match(logout, /revocationFailed = true/);
+  assert.match(logout, /X-Session-Revocation/);
 });
 
 test('magic-link login uses configured origin and suppresses account state', () => {

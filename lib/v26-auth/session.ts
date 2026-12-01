@@ -1,5 +1,5 @@
 import 'server-only';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
@@ -51,7 +51,7 @@ function open(value: string): SessionPayload | null {
     decipher.setAuthTag(bytes.subarray(12, 28));
     const payload = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString()) as SessionPayload;
     const now = Math.floor(Date.now() / 1000);
-    if (payload.version !== 1 || typeof payload.accessToken !== 'string' || typeof payload.refreshToken !== 'string' || !Number.isInteger(payload.expiresAt) || !Number.isInteger(payload.absoluteExpiresAt) || payload.absoluteExpiresAt <= now || payload.absoluteExpiresAt - payload.expiresAt > MAX_AGE || payload.absoluteExpiresAt < payload.expiresAt) return null;
+    if (payload.version !== 1 || typeof payload.accessToken !== 'string' || typeof payload.refreshToken !== 'string' || !Number.isInteger(payload.expiresAt) || !Number.isInteger(payload.absoluteExpiresAt) || payload.absoluteExpiresAt <= now) return null;
     return payload;
   } catch {
     return null;
@@ -62,11 +62,43 @@ export function attachClearedSessionCookie(response: NextResponse) {
   response.cookies.set(COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 0 });
 }
 
-export function attachSessionCookie(response: NextResponse, accessToken: string, refreshToken: string, expiresAt: number) {
-  const absoluteExpiresAt = Math.floor(Date.now() / 1000) + MAX_AGE;
+export function attachSessionCookie(response: NextResponse, accessToken: string, refreshToken: string, expiresAt: number, absoluteExpiresAt = Math.floor(Date.now() / 1000) + MAX_AGE) {
   response.cookies.set(COOKIE, seal({ version: 1, accessToken, refreshToken, expiresAt, absoluteExpiresAt }), {
     httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: Math.max(0, absoluteExpiresAt - Math.floor(Date.now() / 1000)),
   });
+}
+
+const INIT_COOKIE = 'amp_v26_login_init';
+export function createLoginInitiation(email: string) {
+  const expiresAt = Math.floor(Date.now() / 1000) + 15 * 60;
+  const emailDigest = createHmac('sha256', key()).update(email.trim().toLowerCase()).digest('base64url');
+  const value = `${expiresAt}.${emailDigest}`;
+  return `${value}.${createHmac('sha256', key()).update(value).digest('base64url')}`;
+}
+
+export function loginInitiationCookieValue(value: string) {
+  return `${INIT_COOKIE}=${value}`;
+}
+
+export function validLoginInitiation(value: string | undefined, email: string | undefined) {
+  if (!value || !email) return false;
+  const parts = value.split('.');
+  if (parts.length !== 3 || !/^\d+$/.test(parts[0]) || Number(parts[0]) <= Math.floor(Date.now() / 1000)) return false;
+  const emailDigest = createHmac('sha256', key()).update(email.trim().toLowerCase()).digest('base64url');
+  const expectedSignature = createHmac('sha256', key()).update(`${parts[0]}.${parts[1]}`).digest('base64url');
+  const digest = Buffer.from(parts[1]);
+  const expectedDigest = Buffer.from(emailDigest);
+  const signature = Buffer.from(parts[2]);
+  const expectedSignatureBytes = Buffer.from(expectedSignature);
+  return digest.length === expectedDigest.length && timingSafeEqual(digest, expectedDigest) && signature.length === expectedSignatureBytes.length && timingSafeEqual(signature, expectedSignatureBytes);
+}
+
+export function attachLoginInitiation(response: NextResponse, value: string) {
+  response.cookies.set(INIT_COOKIE, value, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/api/v26/auth/callback', maxAge: 15 * 60 });
+}
+
+export function clearLoginInitiation(response: NextResponse) {
+  response.cookies.set(INIT_COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/api/v26/auth/callback', maxAge: 0 });
 }
 
 export type AuthCheck = { identity: Identity | null; clearCookie?: boolean; rotated?: SessionPayload };
@@ -138,6 +170,12 @@ export function attachRotatedSessionCookie(response: NextResponse, session: Sess
   response.cookies.set(COOKIE, seal(session), { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: Math.max(0, session.absoluteExpiresAt - Math.floor(Date.now() / 1000)) });
 }
 
+export function rotatedCookieHeader(cookieHeader: string, session: SessionPayload) {
+  const parts = cookieHeader.split(';').map(part => part.trim()).filter(part => part && !part.startsWith(`${COOKIE}=`));
+  parts.push(`${COOKIE}=${seal(session)}`);
+  return parts.join('; ');
+}
+
 export async function revokeCurrentSession() {
   const raw = (await cookies()).get(COOKIE)?.value;
   const payload = raw ? open(raw) : null;
@@ -146,7 +184,7 @@ export async function revokeCurrentSession() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!serviceKey || !url) throw new Error('Authentication is not configured');
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-  const { error } = await admin.auth.admin.signOut(payload.accessToken);
+  const { error } = await admin.auth.admin.signOut(payload.accessToken, 'local');
   if (error) throw new Error('Unable to revoke session');
 }
 

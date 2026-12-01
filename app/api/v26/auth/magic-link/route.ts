@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { authClient } from '../../../../../lib/v26-auth/session';
+import { attachLoginInitiation, authClient, createLoginInitiation } from '../../../../../lib/v26-auth/session';
 import { createHash } from 'node:crypto';
 
 export const runtime = 'nodejs';
@@ -32,5 +32,7 @@ export async function POST(request: Request) {
     const client = authClient();
     await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: new URL('/api/v26/auth/callback', trustedOrigin).toString() } });
   } catch { /* Keep request and configuration failures from becoming an account oracle. */ }
-  return genericResponse();
+  const response = genericResponse();
+  attachLoginInitiation(response, createLoginInitiation(email));
+  return response;
 }
