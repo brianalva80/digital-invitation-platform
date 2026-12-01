@@ -1,6 +1,6 @@
 # V26.5 Implementation Roadmap
 
-V26.5.1A is the current approved local slice. Do not apply migrations, provision Supabase/Vercel resources, implement application/auth/cryptographic services, install dependencies, build, deploy, commit, or push. Each later slice requires explicit owner approval.
+V26.5.1B is the current authorized local implementation slice. V26.5.1A migration `202612010001` was applied manually by the owner in isolated staging; reported validation is owner-observed, not agent-executed. Never apply it again. Do not apply the new migration, provision/configure services, send real email, access customer data, deploy, commit, or push. Stop before V26.5.1C.
 
 ## V26.5.0 Architecture & Guest Management Foundation (complete)
 
@@ -8,19 +8,21 @@ V26.5.1A is the current approved local slice. Do not apply migrations, provision
 
 **Acceptance:** active branch and clean worktree verified; role/permission matrix, entities/relationships, API proposals, auth/RLS, atomic quota and token lifecycle, static V14 integration, V25 compatibility, additive migration/rollback, privacy and unresolved policies documented; all prior V26 work preserved; documentation diff passes whitespace validation; no code/database/service/config/build/deployment changes.
 
-## V26.5.1A Database Schema & Security Foundation (current; approved local implementation)
+## V26.5.1A Database Schema & Security Foundation (complete locally; staging owner-validated)
 
-**Deliverables:** `supabase/migrations/202612010001_amplop_v26_schema.sql`; rollback-only synthetic fixture `supabase/tests/v26_schema_security.sql`; update `AGENTS.md`, `V26_SCOPE.md`, and the three design documents. The migration is additive and is not applied.
+**Deliverables:** `supabase/migrations/202612010001_amplop_v26_schema.sql`; rollback-only synthetic fixture `supabase/tests/v26_schema_security.sql`; supporting documentation. Owner reports this migration was manually applied once in `amplop-s1-staging` and schema/RLS, direct privileges, rollback fixture, two-membership concurrency and cleanup checks passed. These results are not agent-executed evidence. Do not duplicate/apply the migration.
 
-**Acceptance:** 11 V26 entities, project-consistency constraints, UUIDs/bounds/indexes/UTC timestamps, enabled RLS and revoked direct browser/service-role grants, quota checks and monotonic issued slots, no token plaintext, static fixture and `git diff --check`; historical V25 migrations untouched. Report absence of an authorized local DB instead of claiming runtime verification.
+**Acceptance:** 11 V26 entities, project-consistency constraints, UUIDs/bounds/indexes/UTC timestamps, enabled RLS and revoked direct browser/service-role grants, quota checks and monotonic issued slots, no token plaintext, static fixture; historical V25 migrations untouched. Runtime evidence remains owner-observed.
 
-## V26.5.1B Identity and scoped server operations
+## V26.5.1B Identity and scoped server operations (authorized local implementation)
 
-Requires separate approval. Add verified email magic-link auth flow, trusted admin enrollment, identity mapping and narrowly scoped server RPC grants. No browser direct table grants.
+**Deliverables:** invite-only email magic-link routes (`shouldCreateUser: false`); fixed callback and redirect behavior; server-verified Auth sessions in authenticated-encrypted HttpOnly cookies; role/membership/project checks against trusted V26 identity records; protected client/admin routes and logout; additive `202612010002_v26_auth_identity.sql`; targeted offline tests. RPC accepts an Auth user UUID only after server verification with Auth `getUser`, uses a fixed empty search path, and is executable only by service_role. Its key is used only by the server and never returned to browsers. No browser direct table grants.
+
+**Acceptance:** unknown, suspended, closed and wrong-role identities fail closed; clients derive one account/project from active membership and cannot select another; admin identity derives only from the trusted admin registry; no client-supplied role/account authority; no open redirect or self-enrollment; session cookie is authenticated-encrypted, HttpOnly, SameSite=Lax and bounded to eight hours; service-role key is server-only. SQL remains unapplied pending owner manual review/execution. Auth email delivery and staging behavior are unverified.
 
 ## V26.5.1C Atomic registration and quota
 
-Requires separate approval. Guest registration and token issuance form one atomic transaction. CSV preview does not reserve quota; committed import must atomically validate and insert, allocate slots, and audit.
+Not authorized in this milestone. Guest registration and token issuance form one atomic transaction. CSV preview does not reserve quota; committed import must atomically validate and insert, allocate slots, and audit.
 
 ## V26.5.1 Backend identity, schema and quota primitives (later composed milestone)
 

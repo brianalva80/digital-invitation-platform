@@ -63,8 +63,9 @@ Keep these as clear product/security boundaries. Retain the five designs, V14 re
 | **V26.3 Private Admin Studio** | Owner can create independent client projects, edit the required invitation fields/media/style, save and reopen drafts, preview, revise, and export; studio and draft data stay private/local and are excluded from public deployment artifacts. |
 | **V26.4 Client Invitation Sharing Tool** | COMPLETE: Local sharing package and standalone HTML export are preserved as V26.4 artifacts; they are not quota-secured production distribution. |
 | **V26.5.0 Architecture & Guest Management Foundation** | DOCUMENTATION ONLY: role/permission matrix, V25 compatibility review, proposed data model/endpoints/auth/RLS, quota/token lifecycle, static-render integration, migration/rollback, privacy, unresolved policies, and staged acceptance criteria documented. No code, migrations, services, configuration, builds, or deployments. |
-| **V26.5.1A Database Schema & Security Foundation** | APPROVED LOCAL IMPLEMENTATION: one additive versioned V26 schema migration and rollback-only SQL security fixture; document approved policies, constraints, RLS/default-deny grants, encrypted token storage and deferred implementation; static checks only; do not apply migration or claim runtime RLS verification. |
-| **V26.5.1B Identity and scoped server operations** | Requires separate approval: email magic-link integration, verified admin identity bootstrap, membership enforcement and narrowly granted server operations/RPCs. |
+| **V26.5.1A Database Schema & Security Foundation** | COMPLETE locally: additive V26 migration and rollback-only SQL security fixture committed; this does not establish applied staging state. |
+| **V26.5.1A.3 Staging Migration Preparation** | COMPLETE by owner-reported staging evidence: migration `202612010001` applied manually once; schema/RLS, zero direct privileges, rollback-only fixture, two-member concurrency cap and cleanup reported successful. Evidence is owner-observed, not independently executed by agent. Never reapply this migration. |
+| **V26.5.1B Identity and scoped server operations** | AUTHORIZED local implementation: invite-only email magic links without ordinary-login user creation; verified server-side admin/client identity, active membership and project isolation; safe protected routes/session/logout; additive narrowly granted identity RPC only. No migration application, real email, customer data, service configuration or deployment. |
 | **V26.5.1C Atomic guest registration and quota** | Requires separate approval: atomic registration/token issuance, quota reservation and CSV import transaction; previews consume no quota. |
 | **V26.5.1 Backend and Schema** | Requires separate approval: staged additive schema/RLS/RPC implementation, server-verified auth, atomic quota and audit tests, migration rollback evidence; no customer data. |
 | **V26.5.2 Guest Dashboard** | Requires separate approval: authenticated mobile-first client dashboard with all scoped guest management, import/export, sharing, and manual status workflows; no design/content editing or client quota mutation. |
@@ -76,8 +77,78 @@ Keep these as clear product/security boundaries. Retain the five designs, V14 re
 ## V26 Development Roadmap
 1. V26.1–V26.4 completed foundation, portfolio, private studio, and local sharing/export (preserve).
 2. V26.5.0 documentation foundation (complete).
-3. V26.5.1A local schema/security foundation (authorized current slice; no database application).
-4. V26.5.1B identity/server operations and V26.5.1C atomic registration (each requires separate approval).
+3. V26.5.1A local schema/security foundation and owner-observed staging validation (complete; migration `202612010001` already applied manually in staging; never duplicate).
+4. V26.5.1B identity/server operations (authorized local implementation; additive migration remains unapplied) then V26.5.1C atomic registration (requires separate approval).
 5. V26.5.2 dashboard, V26.5.3 tokenized publication, V26.5.4 security/release validation (each requires separate approval).
 
-V26.1–V26.5.0 are complete and must remain preserved. V26.5.1A authorizes its named local migration, fixture and documentation updates only. Keep the studio local-only, serve only `admin-studio/` on 127.0.0.1, and exclude it from all public artifacts. Its current static sharing package is an interim local artifact and must not be represented as quota-controlled or private. Do not apply the migration, provision services, deploy, commit, push, or implement application/RPC/auth behavior. Stop after V26.5.1A.
+V26.1–V26.5.1A are complete and must remain preserved. Owner reports that migration `202612010001_amplop_v26_schema.sql` was applied manually once in isolated `amplop-s1-staging`; V25 table/RLS counts, 11 V26 tables/RLS, zero direct privileges for anon/authenticated/service_role, rollback-only fixture, two-active-membership concurrency behavior and cleanup all succeeded; no client accounts or memberships remain. This is owner-observed evidence, not independently executed agent validation. Never duplicate or apply the migration again. V26.5.1B authorizes local authentication implementation and additive SQL preparation only; do not execute migrations, access credentials, send real emails, access customer data, configure services, deploy, commit or push. Keep the studio local-only, serve only `admin-studio/` on 127.0.0.1, and exclude it from all public artifacts. Its static sharing package remains an interim artifact, not quota-secured distribution. Stop before V26.5.1C.
+
+### V26.5.1A.3 Owner-run staging SQL procedure
+
+Target: Supabase project `amplop-s1-staging`, SQL Editor, with the project identity visibly verified. Never use production. Do not run a destructive cleanup or rollback that drops the new schema. Stop if preflight returns anything other than zero V26 tables.
+
+1. **Read-only absence preflight** (expect `v26_table_count = 0`):
+
+```sql
+select count(*) as v26_table_count
+from information_schema.tables
+where table_schema = 'public'
+  and table_type = 'BASE TABLE'
+  and left(table_name, 4) = 'v26_';
+```
+
+2. On macOS, copy the reviewed permanent migration source to the clipboard from the repository root:
+
+```sh
+pbcopy < supabase/migrations/202612010001_amplop_v26_schema.sql
+```
+
+Paste into SQL Editor only after checking the correct staging project and confirming preflight returned zero. Execute once. Expect its explicit transaction to commit successfully. If it errors, stop and preserve the error; do not retry blindly.
+
+3. **Post-migration table count** (expect 11):
+
+```sql
+select count(*) as v26_table_count
+from information_schema.tables
+where table_schema = 'public'
+  and table_type = 'BASE TABLE'
+  and left(table_name, 4) = 'v26_';
+```
+
+4. **Per-table RLS and browser privileges** (expect 11 rows, every `rls_enabled=true`, every browser privilege false):
+
+```sql
+select c.relname as table_name,
+       c.relrowsecurity as rls_enabled,
+       has_table_privilege('anon', c.oid, 'SELECT') as anon_select,
+       has_table_privilege('anon', c.oid, 'INSERT') as anon_insert,
+       has_table_privilege('anon', c.oid, 'UPDATE') as anon_update,
+       has_table_privilege('anon', c.oid, 'DELETE') as anon_delete,
+       has_table_privilege('authenticated', c.oid, 'SELECT') as authenticated_select,
+       has_table_privilege('authenticated', c.oid, 'INSERT') as authenticated_insert,
+       has_table_privilege('authenticated', c.oid, 'UPDATE') as authenticated_update,
+       has_table_privilege('authenticated', c.oid, 'DELETE') as authenticated_delete
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public' and c.relkind = 'r' and left(c.relname, 4) = 'v26_'
+order by c.relname;
+```
+
+5. **Service-role direct privilege check** (expect all false):
+
+```sql
+select c.relname as table_name,
+       has_table_privilege('service_role', c.oid, 'SELECT') as service_select,
+       has_table_privilege('service_role', c.oid, 'INSERT') as service_insert,
+       has_table_privilege('service_role', c.oid, 'UPDATE') as service_update,
+       has_table_privilege('service_role', c.oid, 'DELETE') as service_delete
+from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public' and c.relkind = 'r' and left(c.relname, 4) = 'v26_'
+order by c.relname;
+```
+
+6. **Rollback-only fixture:** copy `supabase/tests/v26_schema_security.sql` into SQL Editor and execute after the migration. It opens a transaction and ends with `ROLLBACK`; do not remove that statement. Expect no raised exception. It checks catalog/RLS/grants, existing V25 relation presence, invalid quota, monotonic issued slots, duplicate token digest, cross-project references, membership cap transitions and cross-account distribution actors. Any error is a failed gate; preserve the output.
+
+7. **Two-session membership concurrency check:** create a disposable fictional account and commit its fixture setup (account, project, and one active membership). Open two SQL Editor sessions. In each, begin a transaction and concurrently insert a distinct second active membership for that account, using different fictional `auth_user_id` UUIDs. Exactly one insert may commit; the other must fail with check violation `23514` / membership limit after the account row lock serializes the checks. Commit the winner, roll back the loser if it remains in a transaction, then query the account and confirm exactly two non-closed memberships. Delete the fixture account/project/memberships in a cleanup transaction only after confirming the fixture records are isolated; use the permitted FK-safe order and roll back cleanup if any unrelated row is present. If the tool does not allow two concurrent sessions or results differ, mark concurrency unverified/failed and stop. Do not insert or modify real identities.
+
+The owner-reported prior dry run and rollback (zero V26 tables) are recorded as reported, not independently verified. No runtime gate passes until the owner returns actual preflight, migration, catalog, fixture and concurrency outputs. Authentication remains deferred.

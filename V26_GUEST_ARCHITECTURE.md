@@ -1,6 +1,6 @@
 # V26 Guest Architecture
 
-Status: architecture updated for V26.5.1A. Local schema source and fixtures are authorized; no database has been migrated and no endpoint, identity provider, cryptographic service, or hosting service is implemented.
+Status: V26.5.1A schema was applied manually in `amplop-s1-staging` per owner evidence. The owner reports the schema, privileges, rollback-only fixture, concurrency and cleanup checks succeeded; this is not agent-executed evidence. V26.5.1B local authentication implementation is authorized. Do not reapply migration `202612010001`, contact Supabase, send real email, configure services or deploy.
 
 ## Product and boundaries
 
@@ -62,7 +62,9 @@ WhatsApp links are client-generated using a fixed `https://wa.me/` origin and va
 
 ## Authentication and isolation
 
-Use Supabase Auth for client identity, with verified email/phone enrollment policy and recovery/disable process still to be decided. An alternative server-verified credential model requires explicit approval and equivalent revocation, MFA/admin controls, session rotation, and audit. Map `auth.uid()` to a client membership/project; do not equate an Auth user ID to project ownership. Enforce project membership in route and database/RPC. RLS is enabled on every new private table, policies default-deny, and browser roles receive no guest/token/phone access unless a reviewed policy explicitly requires it. Public token resolution is a narrowly scoped server RPC/service operation returning a minimal projection, not a broad RLS grant.
+Use Supabase Auth for client identity. V26.5.1B login is invite-only email magic-link (`shouldCreateUser: false`). The callback exchanges only an Auth-issued code or email token hash; it never accepts a redirect destination. Store access and refresh tokens in an AES-256-GCM encrypted, HttpOnly, SameSite=Lax cookie with a server-only 32-byte `V26_SESSION_ENCRYPTION_KEY`; use HTTPS in production. On protected requests, refresh when needed, verify the access token through Auth `getUser`, and resolve the identity through `v26_resolve_identity`. Do not rely on browser claims or user metadata. The resolver uses `auth.uid()` and returns an active admin identity or an active client membership, active account and its single project; unknown, suspended, closed and unusable project identities fail closed. Admin/client page handlers enforce role; client project scope always comes from the resolver. Logout clears the cookie. This local cookie implementation is not live-auth runtime evidence; encryption key provisioning, Auth redirect allowlist and provider behavior remain owner staging tasks.
+
+Map the Auth user ID returned by verified `getUser(accessToken)` to a client membership/project; do not equate an Auth user ID to project ownership. Enforce project membership in route and database/RPC. RLS is enabled on every private table, policies default-deny, and browser roles receive no direct table grants. The additive `202612010002_v26_auth_identity.sql` function is `SECURITY DEFINER` with empty search path and qualified names; it accepts only a UUID obtained from server-verified Auth, returns minimal identity scope, and execution is revoked from PUBLIC/anon/authenticated/service_role then granted only to `service_role`. The server uses the existing service-role key only for this narrowly scoped identity RPC; it is never returned to the browser. The RPC's UUID is trusted only because the server verifies Auth first.
 
 ## Privacy and operations
 
