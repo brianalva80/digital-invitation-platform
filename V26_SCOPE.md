@@ -45,6 +45,16 @@ Keep these as clear product/security boundaries. Retain the five designs, V14 re
 - No deployment, production data change, service provisioning, or live payment is implied by this scope. Preview deployment requires its authorized roadmap milestone and owner approval.
 - Do not present previews, public link secrecy, or `noindex` as privacy/access-control guarantees.
 
+## Approved V26.5.1A Business Policies
+
+- Orders are placed exclusively through WhatsApp `6285786755308`; this service is admin-managed.
+- Client access uses email magic links, with a maximum of two client accounts/members per couple. Each order has one published invitation site/project.
+- Invitation quotas are flexible and admin-controlled. Only audited admin operations can add quota; issued slots are lifetime allocations and cannot be recycled.
+- Guest WhatsApp numbers are optional. Excel-compatible CSV import is supported; previewing an uncommitted CSV consumes no quota.
+- Correcting an issued guest name requires admin approval. WhatsApp send status is manually confirmed by the client; no automatic delivery/read tracking is claimed.
+- Invitation expiration is admin-controlled. The retention target is 30 days after expiration, subject to implementation and legal/privacy review.
+- Guest registration and token issuance must be one atomic V26.5.1C operation.
+
 ## Milestone Acceptance Criteria
 | Milestone | Acceptance criteria |
 |---|---|
@@ -53,6 +63,9 @@ Keep these as clear product/security boundaries. Retain the five designs, V14 re
 | **V26.3 Private Admin Studio** | Owner can create independent client projects, edit the required invitation fields/media/style, save and reopen drafts, preview, revise, and export; studio and draft data stay private/local and are excluded from public deployment artifacts. |
 | **V26.4 Client Invitation Sharing Tool** | COMPLETE: Local sharing package and standalone HTML export are preserved as V26.4 artifacts; they are not quota-secured production distribution. |
 | **V26.5.0 Architecture & Guest Management Foundation** | DOCUMENTATION ONLY: role/permission matrix, V25 compatibility review, proposed data model/endpoints/auth/RLS, quota/token lifecycle, static-render integration, migration/rollback, privacy, unresolved policies, and staged acceptance criteria documented. No code, migrations, services, configuration, builds, or deployments. |
+| **V26.5.1A Database Schema & Security Foundation** | APPROVED LOCAL IMPLEMENTATION: one additive versioned V26 schema migration and rollback-only SQL security fixture; document approved policies, constraints, RLS/default-deny grants, encrypted token storage and deferred implementation; static checks only; do not apply migration or claim runtime RLS verification. |
+| **V26.5.1B Identity and scoped server operations** | Requires separate approval: email magic-link integration, verified admin identity bootstrap, membership enforcement and narrowly granted server operations/RPCs. |
+| **V26.5.1C Atomic guest registration and quota** | Requires separate approval: atomic registration/token issuance, quota reservation and CSV import transaction; previews consume no quota. |
 | **V26.5.1 Backend and Schema** | Requires separate approval: staged additive schema/RLS/RPC implementation, server-verified auth, atomic quota and audit tests, migration rollback evidence; no customer data. |
 | **V26.5.2 Guest Dashboard** | Requires separate approval: authenticated mobile-first client dashboard with all scoped guest management, import/export, sharing, and manual status workflows; no design/content editing or client quota mutation. |
 | **V26.5.3 Tokenized Published Invitation** | Requires separate approval: opaque token resolution on server, current revision rendering through unchanged V14 engine, stable links, revocation, CSP/audio/rendering verification, and no public guest-list/phone exposure. |
@@ -62,7 +75,9 @@ Keep these as clear product/security boundaries. Retain the five designs, V14 re
 
 ## V26 Development Roadmap
 1. V26.1–V26.4 completed foundation, portfolio, private studio, and local sharing/export (preserve).
-2. V26.5.0 documentation foundation (this authorization only).
-3. V26.5.1 backend/schema, V26.5.2 dashboard, V26.5.3 tokenized publication, V26.5.4 security/release validation (each requires separate approval).
+2. V26.5.0 documentation foundation (complete).
+3. V26.5.1A local schema/security foundation (authorized current slice; no database application).
+4. V26.5.1B identity/server operations and V26.5.1C atomic registration (each requires separate approval).
+5. V26.5.2 dashboard, V26.5.3 tokenized publication, V26.5.4 security/release validation (each requires separate approval).
 
-V26.1–V26.4 are complete and must remain unchanged. V26.5.0 authorizes only the five documentation deliverables named above. Keep the studio local-only, serve only `admin-studio/` on 127.0.0.1, and exclude it from all public artifacts. Its current static sharing package is an interim local artifact and must not be represented as quota-controlled or private. No deploy, commit, push, migration, service provisioning, or application implementation is authorized. Stop after V26.5.0.
+V26.1–V26.5.0 are complete and must remain preserved. V26.5.1A authorizes its named local migration, fixture and documentation updates only. Keep the studio local-only, serve only `admin-studio/` on 127.0.0.1, and exclude it from all public artifacts. Its current static sharing package is an interim local artifact and must not be represented as quota-controlled or private. Do not apply the migration, provision services, deploy, commit, push, or implement application/RPC/auth behavior. Stop after V26.5.1A.

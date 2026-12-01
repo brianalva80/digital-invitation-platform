@@ -1,14 +1,28 @@
 # V26.5 Implementation Roadmap
 
-This is a gated proposal, not implementation authorization. V26.5.0 alone is authorized now and is documentation-only. Each later slice needs explicit owner approval. Do not provision Supabase/Vercel resources, run migrations, install dependencies, build, deploy, commit, or push under this authorization.
+V26.5.1A is the current approved local slice. Do not apply migrations, provision Supabase/Vercel resources, implement application/auth/cryptographic services, install dependencies, build, deploy, commit, or push. Each later slice requires explicit owner approval.
 
-## V26.5.0 Architecture & Guest Management Foundation (current)
+## V26.5.0 Architecture & Guest Management Foundation (complete)
 
 **Deliverables:** update `AGENTS.md` and `V26_SCOPE.md`; create `V26_GUEST_ARCHITECTURE.md`, `V26_GUEST_DATABASE_DESIGN.md`, and this roadmap.
 
 **Acceptance:** active branch and clean worktree verified; role/permission matrix, entities/relationships, API proposals, auth/RLS, atomic quota and token lifecycle, static V14 integration, V25 compatibility, additive migration/rollback, privacy and unresolved policies documented; all prior V26 work preserved; documentation diff passes whitespace validation; no code/database/service/config/build/deployment changes.
 
-## V26.5.1 Backend identity, schema and quota primitives
+## V26.5.1A Database Schema & Security Foundation (current; approved local implementation)
+
+**Deliverables:** `supabase/migrations/202612010001_amplop_v26_schema.sql`; rollback-only synthetic fixture `supabase/tests/v26_schema_security.sql`; update `AGENTS.md`, `V26_SCOPE.md`, and the three design documents. The migration is additive and is not applied.
+
+**Acceptance:** 11 V26 entities, project-consistency constraints, UUIDs/bounds/indexes/UTC timestamps, enabled RLS and revoked direct browser/service-role grants, quota checks and monotonic issued slots, no token plaintext, static fixture and `git diff --check`; historical V25 migrations untouched. Report absence of an authorized local DB instead of claiming runtime verification.
+
+## V26.5.1B Identity and scoped server operations
+
+Requires separate approval. Add verified email magic-link auth flow, trusted admin enrollment, identity mapping and narrowly scoped server RPC grants. No browser direct table grants.
+
+## V26.5.1C Atomic registration and quota
+
+Requires separate approval. Guest registration and token issuance form one atomic transaction. CSV preview does not reserve quota; committed import must atomically validate and insert, allocate slots, and audit.
+
+## V26.5.1 Backend identity, schema and quota primitives (later composed milestone)
 
 **Prerequisites:** owner resolves account/project cardinality, client enrollment/recovery/MFA, quota limits/import limits, phone normalization, retention, admin role source, staging ownership and rollback policy; architecture/security review approves migration and threat model. Use isolated synthetic staging only.
 

@@ -1,6 +1,6 @@
 # V26 Guest Architecture
 
-Status: proposed architecture for V26.5.0; documentation only. No endpoint, database, identity provider, or hosting service is created by this document.
+Status: architecture updated for V26.5.1A. Local schema source and fixtures are authorized; no database has been migrated and no endpoint, identity provider, cryptographic service, or hosting service is implemented.
 
 ## Product and boundaries
 
@@ -13,6 +13,10 @@ AMPLOP remains admin-managed. The public portfolio has five approved designs and
 | Client | Access own dashboard/project; add/import/edit guests and phone; search/filter; preview/copy/share individual link/message; manually mark sent | Other projects' data; wedding/design edits; quota increases; token administration beyond approved revoke workflow |
 | Guest/bearer-link holder | Resolve one active token to its guest label and invitation | Identity assertion, guest list, phone numbers, editing, other guest records |
 
+## Approved business policies
+
+Orders are WhatsApp-only at `6285786755308`; clients authenticate by email magic link; a couple has at most two client accounts/members and one published site per order. Quota is flexible/admin-controlled, additional quota is audited/admin-only, and issued slots never recycle. Guest WhatsApp number is optional. Excel-compatible CSV is supported; uncommitted previews consume no quota. Issued-name corrections require admin approval. Send confirmation is manual. Expiration is admin-controlled and retention targets 30 days after expiration. Registration and token issuance are atomic in V26.5.1C.
+
 ## Components and flow
 
 1. **Admin Studio (local/private):** authoring remains in IndexedDB. The owner exports a validated completed project through the existing standalone HTML path and separately publishes a version through a protected admin backend operation. Never expose Studio, backups, IndexedDB contents, or drafts in a public Vercel artifact.
@@ -22,7 +26,7 @@ AMPLOP remains admin-managed. The public portfolio has five approved designs and
 
 ## Token and revision behavior
 
-Generate at least 256 bits of cryptographic randomness on the server; encode URL-safe without padding. Store a keyed digest (HMAC-SHA-256 using a server-only secret) rather than the bearer token where practical; compare fixed-format digests safely. The resolver maps one digest to exactly one guest and one project. Use `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `X-Robots-Tag: noindex, nofollow`; these headers reduce leakage but do not make the link identity proof or access control against forwarding. Redact token paths from application, proxy, and analytics logs. Never put phone numbers in URLs.
+Generate 32 random bytes (256 bits) on the server and encode URL-safe without padding. Store a unique HMAC-SHA-256 lookup digest under a server-only digest key, plus authenticated encrypted token ciphertext so an authorized repeat-copy action can recover the existing URL. Use AES-256-GCM or equivalent AEAD with a separately managed server-only encryption key, unique per-encryption nonce, authentication tag, and key-version identifier. Bind ciphertext as authenticated additional data to token ID, guest ID and project ID; database foreign keys independently enforce guest/project binding. Never store plaintext bearer tokens. Keep digest and encryption keys separate, rotate by introducing new key versions and re-encrypting ciphertext through narrowly authorized server work while preserving the stable digest and URL; retain old decryption keys only for the approved migration window, then retire them. Token retrieval is a narrow authenticated server operation: verify active membership and project scope, audit actor/guest/time without logging token, decrypt only that row, and return it no-store; never include tokens in lists, bulk exports or public projections. The resolver maps the digest to exactly one guest/project. Apply `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `X-Robots-Tag: noindex, nofollow`; these reduce leakage but do not prevent forwarding. Redact token paths from logs. Never put phone numbers in URLs.
 
 Name edits change only the guest display name, not token identity. Content revisions update the current published snapshot behind the same project site; valid tokens continue working. Revocation disables the token immediately. A revoked/deleted recipient is not reactivated by editing. Replacement receives a newly registered guest and new token, and consumes another slot. Issued quota is lifetime allocation: deleting a guest, revoking a token, replacing a recipient, or marking a message sent does not decrement consumed slots. This prevents recycling/bypass; only an audited admin quota increase creates additional capacity. Treat name/phone duplicate warnings as advisory, not identity or authorization checks.
 
@@ -71,3 +75,5 @@ See `V26_GUEST_DATABASE_DESIGN.md`. Existing V25 guest tokens are 64-hex bearer 
 ## Gate
 
 V26.5.0 delivers this proposal only. Implementation and production readiness require separately authorized milestones, additive migrations, threat model, synthetic staging data, concurrent quota tests, RLS/RPC review, CSP/browser/audio/reduced-motion tests, deployment artifact inspection, backup/restore and rollback rehearsal, and explicit privacy/business-policy decisions.
+
+V26.5.1A adds `supabase/migrations/202612010001_amplop_v26_schema.sql` and rollback-only fixture `supabase/tests/v26_schema_security.sql`. The migration only adds V26-prefixed objects; it never alters V25 tables. Rollback is by disabling future V26 routes/features; do not drop tables or issued-slot/audit history automatically. RPCs, authentication integration and token cryptographic services are deferred to separately authorized V26.5.1B/C work.

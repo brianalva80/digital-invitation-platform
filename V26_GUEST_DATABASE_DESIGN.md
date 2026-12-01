@@ -1,6 +1,6 @@
 # V26 Guest Database Design
 
-Status: proposed logical schema only. No SQL is approved or applied. Historical `supabase/migrations/` files are immutable.
+Status: V26.5.1A local schema implementation is approved. `supabase/migrations/202612010001_amplop_v26_schema.sql` is source only and has not been applied. Historical V25 migrations remain immutable.
 
 ## Existing V25 structures and compatibility
 
@@ -13,6 +13,10 @@ Status: proposed logical schema only. No SQL is approved or applied. Historical 
 | `amplop_guests` | Name, 64-hex token, seats, check code, wedding ID | Existing bearer-token precedent only. V22 hard-caps active rows at 500 and accepts delete/rotate; no durable quota ledger; token returned in list RPC. Incompatible with non-recycling quota, project/client ownership, and minimal token exposure. |
 | `amplop_rsvps`, event/check-in tables | RSVP, PIN, QR, staff/event workflows | Not required for initial guest distribution; do not imply these work for new V26 flow or couple distribution status to them. |
 | `amplop_plans` | Self-service wedding planning | Out of scope; do not connect to dashboard. |
+
+## Approved policies
+
+Email magic-link client authentication; maximum two client identities/members per couple; one published site/project per order; flexible admin-controlled quota; optional WhatsApp number; Excel-compatible CSV; admin approval for issued-name correction; lifetime non-recyclable slots; audited admin-only increases; manual send confirmation; admin-controlled expiration; 30-day post-expiration retention target. CSV previews consume no quota; guest registration and token issuance are one atomic V26.5.1C operation.
 
 V25 migrations 001–006 are append-only historical artifacts and must not be edited/deleted. V25 V20 ownership and V21 payment flow are incompatible; V22 guest CRUD does provide useful security patterns (RLS on, no table grants, server-only RPC, workspace lock) but its policy semantics and deletion model must not be copied as-is. Before implementation, inspect the complete V21/V22 publication/order definitions and effective deployed schema; source migration text is not evidence of deployed state.
 
@@ -28,12 +32,12 @@ Use UUID primary keys, UTC timestamps, foreign keys, bounded columns, explicit s
 | `published_invitation_revisions` | `id`, `project_id`, monotonic revision, validated content snapshot or storage object key, content hash, publish actor/time, status; immutable after publish; unique `(project_id,revision)` |
 | `invitation_quotas` | `project_id` primary/unique, `granted_slots` nonnegative, `issued_slots` nonnegative, version/updated time; check `issued_slots <= granted_slots`; admin changes only through RPC |
 | `registered_guests` | `id`, `project_id`, normalized/display name, optional normalized phone (encrypted/managed as permitted), status (`active`,`revoked`,`deleted`), `slot_issued_at`, created/updated, row version; no FK cascade from project/account that erases audit/quota history |
-| `guest_tokens` | `id`, `guest_id` unique, `project_id`, unique token digest, `created_at`, optional `revoked_at`, `revoked_by`; immutable binding; never store plaintext token after response; no token in ordinary guest list projection |
+| `guest_tokens` | `id`, `guest_id` unique, `project_id`, unique HMAC-SHA-256 lookup digest, authenticated token ciphertext, encryption key version and nonce, creation/retrieval/expiry/revocation timestamps and revoker; immutable binding; no plaintext token or ordinary list projection |
 | `guest_distribution_status` | `guest_id` primary/unique, manual status (`unsent`,`sent`), `sent_at`, `sent_by`, version; user action only, no automated provider claims |
 | `admin_quota_adjustments` | `id`, project, admin actor, positive delta, previous/new grant, reason, timestamp; immutable append-only; no client insert/update/delete |
 | `audit_events` | `id`, actor, role, project/account, action, entity IDs, timestamp, request/correlation ID, redacted metadata; prohibit token, full phone, raw CSV and message-body logging |
 
-Relationships: account 1:N memberships and projects; project 1:N published revisions and guests, 1:1 quota; guest 1:1 token and distribution state; project 1:N quota adjustments and audit events. A project is not a draft. Account suspension disables dashboard mutations; project unpublishing/token revocation behavior must be explicit and independently reversible. Preserve quota/adjustment/audit records on guest delete/offboarding.
+Relationships: account has up to two active/non-closed memberships and exactly one project; each order/project has one site key. Project has 1:N published revisions and guests, 1:1 quota; guest has 1:1 token and distribution state; project has 1:N quota adjustments and audit events. Composite foreign keys ensure active revision, token and distribution rows belong to the same project as their parent. No project/account deletion cascade can erase issued-slot or audit history.
 
 ## Quota invariant and transactions
 
@@ -57,9 +61,17 @@ See the route contract in `V26_GUEST_ARCHITECTURE.md`. List/search/count/export 
 
 ## Token lifecycle and privacy
 
-Generate 32 random bytes from a CSPRNG, base64url encode; store HMAC digest using a server-only key and compare after format validation. Token is issued once to the authorized dashboard response so link can be copied; do not put raw tokens into guest list exports, audit events, telemetry, or ordinary DB reads. On lost link without compromise, the client may copy the existing token through a narrowly scoped authorized action; rotation/revoke invalidates old link and consumes no new slot because it remains the same guest allocation. Recipient replacement is a new guest/slot. Token proves possession only; forwarding remains usable until revocation.
+Generate 32 random bytes from a CSPRNG, base64url encode; persist a keyed HMAC-SHA-256 lookup digest and AEAD ciphertext (AES-256-GCM or equivalent), key version and unique nonce. Digest and encryption keys must be separate and server-only. Bind AEAD additional authenticated data to token, guest and project IDs; composite FKs enforce the relational binding. Never persist plaintext token. Key rotation introduces a new version and narrowly authorized re-encryption; preserve the digest and URL, retain old decrypt key only through the migration window, then retire it. Repeat copying is a narrowly authorized server action that verifies active client membership/project scope, decrypts one row, audits without token content and returns no-store. Never return tokens in guest list/bulk export or audit metadata. Revocation invalidates the old token without consuming another slot; replacement is a new guest/slot. Forwarded links remain usable until revoked.
 
 Names and phone are personal data; minimize access, retention and logging. Normalize phones server-side to agreed E.164 country policy; do not infer country if policy is unknown. Duplicate checks are advisory and should compare normalized names/phones within one project without exposing cross-project data. CSV import must enforce encoding, header/column/row/byte limits, invalid-row feedback, formula-safe exports and all-or-nothing quota. Protect exports with auth/no-store and avoid logging content.
+
+## V26.5.1A physical schema, security and rollout
+
+Migration `supabase/migrations/202612010001_amplop_v26_schema.sql` creates 11 `v26_` entities: admin identities, client accounts, memberships, invitation projects, published revisions, quotas, registered guests, guest tokens, distribution status, admin quota adjustments and audit events. UUID PKs, bounded text/status/JSON/binary values, unique constraints, project/account/token relationships, UTC timestamps and query indexes are included. Checks enforce nonnegative quota and `granted_slots >= issued_slots`; a trigger makes issued slots monotonic. Membership insertion locks its account and caps members at two. The active revision composite FK, guest-token composite FK and distribution composite FK reject cross-project references. No browser role has direct grants; RLS is enabled with no policies (default deny), and direct grants are revoked from `public`, `anon`, `authenticated`, and `service_role`. No quota RPC is included.
+
+`supabase/tests/v26_schema_security.sql` is a rollback-only synthetic fixture for catalog/RLS/grant checks and invalid quota, duplicate digest, monotonic slots and cross-project references. It also expects existing V25 relations to remain present; V25 migration files are not edited. Static fixture source is not runtime proof.
+
+Rollback strategy is disable-by-default: disable V26 routes/features and return to the prior app while retaining the additive V26 data. Do not drop tables or erase quota/audit/issued-token history as an automatic rollback.
 
 ## Additive migration and rollback
 
@@ -69,6 +81,8 @@ Names and phone are personal data; minimize access, retention and logging. Norma
 4. Roll forward-compatible code/schema first. For rollback, disable new routes and return to prior app; do not drop new data/tables automatically. Preserve issued-slot and audit data. Any schema rollback/drop requires a separate approved retention/data-loss review.
 5. Validate grants/RLS as actual roles and concurrent database transactions in staging. SQL text fixtures alone do not prove runtime security.
 
-## Decisions still required
+## Remaining unresolved implementation policies and proposed defaults
 
-Account cardinality/team access; client identity enrollment and MFA/recovery; exact one-project/site cardinality and publication lifecycle; phone country/normalization and encryption/key ownership; data retention/deletion/legal basis; whether admin can revoke or reassign clients; guest status deletion visibility; CSV format/limits; maximum quota/import limits; duplicate policy; lost-token rotation UX; domain/site naming; whether/how any RSVP backend is later authorized. Defaults in this design are deliberately conservative and are not commercial or legal policy.
+Still to decide: enrollment invitation/admin bootstrap; MFA enforcement and recovery/ownership-change process; phone encryption/key ownership; precise retention/deletion/legal basis and expired-project access; client offboarding/reassignment; guest deletion visibility; CSV duplicate/error behavior; maximum quota and import limits; lost-token compromise/rotation UX; stable domain/site naming; and whether/how RSVP is ever separately authorized.
+
+Proposed safe defaults (not approved production policy): normalize optional phone input to E.164 only when an explicit country context is supplied; otherwise require international `+` format and reject ambiguity. Bound CSV upload to 5 MiB and 5,000 rows pending usability/security review; parse Excel-compatible UTF-8 CSV, fixed columns and reject malformed rows before commit. Enroll clients only through an admin-created, expiring invitation; never self-register. Require MFA for admin identities; offer recovery only through verified owner-controlled recovery and audited identity reset. These are proposals and require owner approval before production behavior.
