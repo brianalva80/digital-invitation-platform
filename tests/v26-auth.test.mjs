@@ -80,7 +80,7 @@ test('login initiation is signed, time limited, email bound and callback cookie 
   assert.equal(helpers.validLoginInitiation(expired, 'owner@example.test'), false);
   assert.match(session, /maxAge: 15 \* 60/);
   assert.match(session, /path: '\/api\/v26\/auth\/callback'/);
-  assert.match(callback, /validLoginInitiation\(initiation, tokenEmail\)/);
+  assert.match(callback, /validLoginInitiation\(initiation\)/);
 });
 
 test('proxy excludes login and forwards a rotated session cookie to downstream rendering', () => {
@@ -118,6 +118,56 @@ test('callback verifies only email token hashes and selects a fixed local route'
   assert.ok(route.includes("type: 'email'"));
   assert.ok(route.includes("identity.kind === 'admin' ? '/admin/v26' : '/client'"));
   assert.ok(!route.includes('searchParams.get(\'next\')'));
+});
+
+test('callback behavior accepts opaque hashes and enforces initiation cookie and verified email', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = mkdtempSync(join(tmpdir(), 'v26-callback-'));
+  const route = read('app/api/v26/auth/callback/route.ts');
+  const compiled = ts.transpile(route, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+  writeFileSync(join(directory, 'callback.cjs'), compiled);
+  const harness = `
+    const Module = require('node:module');
+    const original = Module._load;
+    process.env.APP_ORIGIN = 'https://app.example.test';
+    let cookie, verifiedHash, revokeToken, attached = 0, identityCalls = 0;
+    const response = { headers: new Headers(), cookies: { set() {} } };
+    class NextResponse extends Response {
+      static json(body, init) { return new Response(JSON.stringify(body), init); }
+      static redirect(url, init) { return Object.assign(new Response(null, {status:init?.status || 307, headers:{location:String(url), ...init?.headers}}), {cookies:{set(){}}}); }
+    }
+    Module._load = function(request, parent, isMain) {
+      if (request === 'next/server') return {NextResponse};
+      if (request === 'next/headers') return {cookies: async()=>({get:()=>cookie ? {value:cookie} : undefined})};
+      if (request.includes('lib/v26-auth/session')) return {
+        authClient:()=>({auth:{verifyOtp:async input=>{verifiedHash=input.token_hash; return scenario==='invalid' ? {data:{},error:new Error('bad')} : {data:{user:{id:'u',email:scenario==='mismatch'?'other@example.test':'owner@example.test'},session:{access_token:'new-access',refresh_token:'r',expires_at:2000000000}},error:null}}}}),
+        validLoginInitiation:(value,email)=>!!value && value==='signed-init' && (!email || email.toLowerCase()==='owner@example.test'),
+        clearLoginInitiation:()=>{}, attachClearedSessionCookie:()=>{}, attachSessionCookie:()=>{attached++},
+        identityForUser:async()=>{identityCalls++; return {kind:'client'}}, revokeIssuedSession:async token=>{revokeToken=token}
+      };
+      return original.call(this, request, parent, isMain);
+    };
+    const {GET}=require(${JSON.stringify(join(directory,'callback.cjs'))});
+    async function run(s, c) { scenario=s; cookie=c; verifiedHash=undefined; revokeToken=undefined; attached=0; identityCalls=0; const r=await GET(new Request('https://app.example.test/api/v26/auth/callback?token_hash=opaque%2Fhash%2Bvalue&type=email')); return {status:r.status, location:r.headers.get('location'), verifiedHash, revokeToken, attached, identityCalls}; }
+    (async()=>console.log(JSON.stringify({success:await run('success','signed-init'), mismatch:await run('mismatch','signed-init'), invalid:await run('invalid','signed-init'), missing:await run('success',undefined), expired:await run('success','expired-init')})))();
+  `;
+  try {
+    const result = runNode(harness.replace("scenario==='success'", "scenario==='success'"));
+    assert.equal(result.success.verifiedHash, 'opaque/hash+value');
+    assert.equal(result.success.attached, 1);
+    assert.equal(result.success.identityCalls, 1);
+    assert.equal(result.mismatch.revokeToken, 'new-access');
+    assert.equal(result.mismatch.attached, 0);
+    assert.equal(result.mismatch.identityCalls, 0);
+    assert.equal(result.invalid.verifiedHash, 'opaque/hash+value');
+    assert.equal(result.invalid.attached, 0);
+    assert.equal(result.missing.verifiedHash, undefined);
+    assert.equal(result.missing.attached, 0);
+    assert.equal(result.expired.verifiedHash, undefined);
+    assert.equal(result.expired.attached, 0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('protected routes derive role and project from current trusted identity', () => {

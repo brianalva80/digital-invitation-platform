@@ -80,17 +80,19 @@ export function loginInitiationCookieValue(value: string) {
   return `${INIT_COOKIE}=${value}`;
 }
 
-export function validLoginInitiation(value: string | undefined, email: string | undefined) {
-  if (!value || !email) return false;
+export function validLoginInitiation(value: string | undefined, email?: string) {
+  if (!value) return false;
   const parts = value.split('.');
   if (parts.length !== 3 || !/^\d+$/.test(parts[0]) || Number(parts[0]) <= Math.floor(Date.now() / 1000)) return false;
-  const emailDigest = createHmac('sha256', key()).update(email.trim().toLowerCase()).digest('base64url');
   const expectedSignature = createHmac('sha256', key()).update(`${parts[0]}.${parts[1]}`).digest('base64url');
-  const digest = Buffer.from(parts[1]);
-  const expectedDigest = Buffer.from(emailDigest);
   const signature = Buffer.from(parts[2]);
   const expectedSignatureBytes = Buffer.from(expectedSignature);
-  return digest.length === expectedDigest.length && timingSafeEqual(digest, expectedDigest) && signature.length === expectedSignatureBytes.length && timingSafeEqual(signature, expectedSignatureBytes);
+  if (signature.length !== expectedSignatureBytes.length || !timingSafeEqual(signature, expectedSignatureBytes)) return false;
+  if (email === undefined) return true;
+  const emailDigest = createHmac('sha256', key()).update(email.trim().toLowerCase()).digest('base64url');
+  const digest = Buffer.from(parts[1]);
+  const expectedDigest = Buffer.from(emailDigest);
+  return digest.length === expectedDigest.length && timingSafeEqual(digest, expectedDigest);
 }
 
 export function attachLoginInitiation(response: NextResponse, value: string) {
@@ -185,6 +187,15 @@ export async function revokeCurrentSession() {
   if (!serviceKey || !url) throw new Error('Authentication is not configured');
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
   const { error } = await admin.auth.admin.signOut(payload.accessToken, 'local');
+  if (error) throw new Error('Unable to revoke session');
+}
+
+export async function revokeIssuedSession(accessToken: string) {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!serviceKey || !url) throw new Error('Authentication is not configured');
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  const { error } = await admin.auth.admin.signOut(accessToken, 'local');
   if (error) throw new Error('Unable to revoke session');
 }
 
