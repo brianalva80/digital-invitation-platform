@@ -71,10 +71,13 @@ create table public.v26_guest_tokens (
 );
 create index v26_guest_tokens_project_active_idx on public.v26_guest_tokens(project_id,expires_at) where revoked_at is null;
 create table public.v26_guest_distribution_status (
- guest_id uuid primary key, project_id uuid not null, status text not null default 'unsent' check(status in ('unsent','sent')),
- sent_at timestamptz, sent_by uuid references public.v26_client_memberships(id) on delete restrict,
+ guest_id uuid primary key, project_id uuid not null, account_id uuid not null,
+ status text not null default 'unsent' check(status in ('unsent','sent')),
+ sent_at timestamptz, sent_by uuid,
  updated_at timestamptz not null default now(),
  foreign key(guest_id,project_id) references public.v26_registered_guests(id,project_id) on delete restrict,
+ foreign key(project_id,account_id) references public.v26_invitation_projects(id,account_id) on delete restrict,
+ foreign key(sent_by,account_id) references public.v26_client_memberships(id,account_id) on delete restrict,
  check((status='unsent' and sent_at is null and sent_by is null) or (status='sent' and sent_at is not null and sent_by is not null))
 );
 create index v26_guest_distribution_project_status_idx on public.v26_guest_distribution_status(project_id,status);
@@ -99,13 +102,27 @@ create index v26_audit_events_project_time_idx on public.v26_audit_events(projec
 create index v26_audit_events_actor_time_idx on public.v26_audit_events(actor_admin_id,actor_membership_id,created_at desc);
 
 create function public.v26_enforce_membership_cap() returns trigger language plpgsql set search_path='' as $$
+declare account_to_lock uuid; old_account_id uuid;
 begin
- perform 1 from public.v26_client_accounts where id=new.account_id for update;
- if (select count(*) from public.v26_client_memberships where account_id=new.account_id and status<>'closed')>=2 then
+ -- Lock both accounts in stable order for moves, serializing concurrent inserts,
+ -- reactivations, and account changes without introducing lock-order deadlocks.
+ old_account_id:=new.account_id;
+ if tg_op='UPDATE' then old_account_id:=old.account_id; end if;
+ for account_to_lock in
+  select distinct x from unnest(array[new.account_id,old_account_id]) as ids(x) order by x
+ loop
+  perform 1 from public.v26_client_accounts where id=account_to_lock for update;
+ end loop;
+ if new.status<>'closed' and (
+  select count(*) from public.v26_client_memberships m
+  where m.account_id=new.account_id and m.status<>'closed'
+   and (tg_op<>'UPDATE' or m.id<>new.id)
+ )>=2 then
   raise exception 'Client account membership limit reached' using errcode='23514'; end if;
  return new;
 end; $$;
-create trigger v26_membership_cap_before_insert before insert on public.v26_client_memberships for each row execute function public.v26_enforce_membership_cap();
+create trigger v26_membership_cap_before_insert_or_update before insert or update of account_id,status
+ on public.v26_client_memberships for each row execute function public.v26_enforce_membership_cap();
 create function public.v26_keep_issued_slots_monotonic() returns trigger language plpgsql set search_path='' as $$
 begin
  if new.issued_slots<old.issued_slots then raise exception 'Issued slots cannot decrease' using errcode='23514'; end if;

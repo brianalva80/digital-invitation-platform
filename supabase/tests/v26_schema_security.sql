@@ -33,17 +33,30 @@ begin
 end $$;
 
 do $$
-declare a uuid; p1 uuid; p2 uuid; r uuid; g uuid; d bytea;
+declare admin_id uuid; account_a uuid; account_b uuid; member_a uuid; member_b uuid; member_c uuid;
+ p1 uuid; p2 uuid; r uuid; g uuid; g2 uuid; d bytea;
 begin
- insert into public.v26_admin_identities(auth_user_id) values(gen_random_uuid()) returning id into a;
- insert into public.v26_client_accounts default values returning id into a;
+ insert into public.v26_admin_identities(auth_user_id) values(gen_random_uuid()) returning id into admin_id;
+ insert into public.v26_client_accounts default values returning id into account_a;
  insert into public.v26_invitation_projects(account_id,order_reference,site_key)
-  values(a,'fixture-order-a','fixture-a') returning id into p1;
- insert into public.v26_client_accounts default values returning id into a;
+  values(account_a,'fixture-order-a','fixture-a') returning id into p1;
+ insert into public.v26_client_accounts default values returning id into account_b;
  insert into public.v26_invitation_projects(account_id,order_reference,site_key)
-  values(a,'fixture-order-b','fixture-b') returning id into p2;
+  values(account_b,'fixture-order-b','fixture-b') returning id into p2;
+ insert into public.v26_client_memberships(account_id,auth_user_id) values(account_a,gen_random_uuid()) returning id into member_a;
+ insert into public.v26_client_memberships(account_id,auth_user_id) values(account_a,gen_random_uuid()) returning id into member_b;
+ insert into public.v26_client_memberships(account_id,auth_user_id) values(account_b,gen_random_uuid()) returning id into member_c;
+ begin
+  update public.v26_client_memberships set status='closed' where id=member_b;
+  update public.v26_client_memberships set status='active' where id=member_b;
+  raise exception 'Membership reactivation exceeded cap';
+ exception when check_violation then null; end;
+ begin
+  update public.v26_client_memberships set account_id=account_a where id=member_c;
+  raise exception 'Membership account move exceeded cap';
+ exception when check_violation then null; end;
  insert into public.v26_published_revisions(project_id,revision,content_snapshot,content_sha256,published_by)
-  values(p1,1,'{}',decode(repeat('a',64),'hex'),a) returning id into r;
+  values(p1,1,'{}',decode(repeat('a',64),'hex'),admin_id) returning id into r;
  update public.v26_invitation_projects set active_revision_id=r where id=p1;
  insert into public.v26_invitation_quotas(project_id,granted_slots,issued_slots) values(p1,2,1);
  insert into public.v26_registered_guests(project_id,display_name,normalized_name) values(p1,'Fictional Guest','fictional guest') returning id into g;
@@ -52,7 +65,7 @@ begin
  d:=decode(repeat('b',64),'hex');
  begin
   insert into public.v26_guest_tokens(guest_id,project_id,lookup_hmac_sha256,token_ciphertext,encryption_key_version,encryption_nonce)
-   values(gen_random_uuid(),p1,d,decode(repeat('c',64),'hex'),1,decode(repeat('d',24),'hex'));
+   values(g,p1,d,decode(repeat('c',64),'hex'),1,decode(repeat('d',24),'hex'));
   raise exception 'Duplicate digest accepted';
  exception when unique_violation then null; end;
  begin
@@ -67,15 +80,17 @@ begin
   update public.v26_invitation_projects set active_revision_id=r where id=p2;
   raise exception 'Cross-project publication accepted';
  exception when foreign_key_violation then null; end;
+ insert into public.v26_registered_guests(project_id,display_name,normalized_name)
+  values(p2,'Second Fictional Guest','second fictional guest') returning id into g2;
  begin
   insert into public.v26_guest_tokens(guest_id,project_id,lookup_hmac_sha256,token_ciphertext,encryption_key_version,encryption_nonce)
-   values(g,p2,decode(repeat('e',64),'hex'),decode(repeat('c',64),'hex'),1,decode(repeat('d',24),'hex'));
+   values(g2,p1,decode(repeat('e',64),'hex'),decode(repeat('c',64),'hex'),1,decode(repeat('d',24),'hex'));
   raise exception 'Cross-project token accepted';
  exception when foreign_key_violation then null; end;
  begin
-  insert into public.v26_guest_distribution_status(guest_id,project_id,status,sent_at,sent_by)
-   values(g,p2,'sent',now(),gen_random_uuid());
-  raise exception 'Cross-project distribution row accepted';
+  insert into public.v26_guest_distribution_status(guest_id,project_id,account_id,status,sent_at,sent_by)
+   values(g,p1,account_a,'sent',now(),member_c);
+  raise exception 'Cross-account distribution actor accepted';
  exception when foreign_key_violation then null; end;
  begin
   update public.v26_invitation_projects set active_revision_id=gen_random_uuid() where id=p2;
