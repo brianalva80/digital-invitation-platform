@@ -98,8 +98,43 @@ test('logout requests current-session revocation and reports an upstream failure
   const session = read('lib/v26-auth/session.ts');
   const logout = read('app/api/v26/auth/logout/route.ts');
   assert.match(session, /admin\.auth\.admin\.signOut\(payload\.accessToken, 'local'\)/);
-  assert.match(logout, /revocationFailed = true/);
-  assert.match(logout, /X-Session-Revocation/);
+  assert.match(logout, /status: 502/);
+});
+
+test('logout button sends same-origin POST and navigates only after confirmed success', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = mkdtempSync(join(tmpdir(), 'v26-logout-button-'));
+  const source = read('components/v26-auth/logout-button.tsx');
+  const compiled = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX });
+  writeFileSync(join(directory, 'button.cjs'), compiled);
+  const harness = `
+    const Module=require('node:module'), original=Module._load;
+    let tree, ref, error='', busy=false, options, navigated;
+    const jsx=(type,props)=>({type,props});
+    Module._load=function(request,parent,isMain){
+      if(request==='react') return {useRef:()=>ref||(ref={current:false}),useState:initial=>[initial,value=>{if(typeof value==='string')error=value;else busy=value}]};
+      if(request==='react/jsx-runtime') return {jsx,jsxs:jsx};
+      return original.call(this,request,parent,isMain);
+    };
+    global.fetch=async (url,init)=>{options={url,init};return reply};
+    global.window={location:{assign:path=>{navigated=path}}};
+    const {LogoutButton}=require(${JSON.stringify(join(directory,'button.cjs'))});
+    function render(){ref=undefined;tree=LogoutButton();return tree;}
+    async function attempt(response){reply=response;error='';busy=false;navigated=undefined;const root=render();const button=root.props.children[0];await button.props.onClick();return {options,navigated,error,busy};}
+    let reply;
+    (async()=>{const success=await attempt({ok:true,json:async()=>({success:true})});const rejected=await attempt({ok:false,json:async()=>({})});const invalid=await attempt({ok:true,json:async()=>({success:false})});console.log(JSON.stringify({success,rejected,invalid}))})();
+  `;
+  try {
+    const result = runNode(harness);
+    assert.deepEqual(result.success.options, { url: '/api/v26/auth/logout', init: { method: 'POST', mode: 'cors', credentials: 'same-origin', cache: 'no-store' } });
+    assert.equal(result.success.navigated, '/client/login');
+    for (const key of ['rejected', 'invalid']) {
+      assert.equal(result[key].navigated, undefined);
+      assert.equal(result[key].error, 'Logout gagal. Silakan coba lagi.');
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('magic-link login uses configured origin and suppresses account state', () => {
@@ -208,12 +243,52 @@ test('sessions use authenticated encryption and HttpOnly same-site cookie settin
   assert.ok(session.includes('refreshSession({ refresh_token: refreshToken })'));
 });
 
-test('logout rejects foreign origins and expires the session cookie', () => {
+test('logout trusts APP_ORIGIN, rejects invalid origins and clears session without caching', async () => {
   const route = read('app/api/v26/auth/logout/route.ts');
   const session = read('lib/v26-auth/session.ts');
-  assert.ok(route.includes("request.headers.get('origin') !== new URL(request.url).origin"));
+  assert.ok(route.includes('process.env.APP_ORIGIN'));
   assert.ok(session.includes("maxAge: 0"));
   assert.ok(route.includes('revokeCurrentSession'));
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = mkdtempSync(join(tmpdir(), 'v26-logout-'));
+  const compiled = ts.transpile(route, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+  writeFileSync(join(directory, 'logout.cjs'), compiled);
+  const harness = `
+    const Module = require('node:module'), original = Module._load;
+    process.env.APP_ORIGIN = 'https://app.example.test';
+    let revoked = 0, cleared = 0, failRevocation = false;
+    class NextResponse extends Response {
+      static json(body, init) { return new Response(JSON.stringify(body), init); }
+    }
+    Module._load = function(request, parent, isMain) {
+      if (request === 'next/server') return {NextResponse};
+      if (request.includes('lib/v26-auth/session')) return {revokeCurrentSession:async()=>{revoked++;if(failRevocation)throw new Error('upstream failure')}, attachClearedSessionCookie:()=>{cleared++}};
+      return original.call(this, request, parent, isMain);
+    };
+    const {POST}=require(${JSON.stringify(join(directory, 'logout.cjs'))});
+    async function run(url, origin) { revoked=0; cleared=0; const headers=origin===null?{}:{origin}; const r=await POST(new Request(url,{method:'POST',headers})); return {status:r.status,body:await r.json(),cache:r.headers.get('cache-control'),referrer:r.headers.get('referrer-policy'),revoked,cleared}; }
+    (async()=>{const local=await run('http://127.0.0.1:3000/api/v26/auth/logout','https://app.example.test');failRevocation=true;const revocationFailure=await run('http://127.0.0.1:3000/api/v26/auth/logout','https://app.example.test');failRevocation=false;console.log(JSON.stringify({local,revocationFailure,foreign:await run('http://127.0.0.1:3000/api/v26/auth/logout','https://evil.example'),missing:await run('http://127.0.0.1:3000/api/v26/auth/logout',null),invalid:await run('http://127.0.0.1:3000/api/v26/auth/logout','not-an-origin'),nullOrigin:await run('http://127.0.0.1:3000/api/v26/auth/logout','null')}))})();
+  `;
+  try {
+    const result = runNode(harness);
+    assert.equal(result.local.status, 200);
+    assert.deepEqual(result.local.body, { success: true });
+    assert.equal(result.local.cache, 'no-store');
+    assert.equal(result.local.referrer, 'no-referrer');
+    assert.equal(result.local.revoked, 1);
+    assert.equal(result.local.cleared, 1);
+    assert.equal(result.revocationFailure.status, 502);
+    assert.equal(result.revocationFailure.revoked, 1);
+    assert.equal(result.revocationFailure.cleared, 0);
+    for (const key of ['foreign', 'missing', 'invalid', 'nullOrigin']) {
+      assert.equal(result[key].status, 403);
+      assert.equal(result[key].cache, 'no-store');
+      assert.equal(result[key].revoked, 0);
+      assert.equal(result[key].cleared, 0);
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('resolver rejects conflicting admin/client roles and requires one usable project', () => {

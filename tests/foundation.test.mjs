@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 const root = new URL('../', import.meta.url);
 const read = p => readFileSync(new URL(p, root));
 const json = p => JSON.parse(read(p));
@@ -27,8 +28,10 @@ test('foundation route files and runtime scripts present', () => {
   assert.deepEqual(Object.keys(p.dependencies).sort(),['@supabase/supabase-js','next','qrcode','react','react-dom']);
   for(const key of ['dev','build','start','typecheck','test']) assert.ok(p.scripts[key]);
 });
-test('no local credentials and migration source present', () => {
-  assert.equal(existsSync(new URL('.env.local',root)),false);
+test('local environment files are allowed only when untracked; migration source present', () => {
+  const trackedCredentialFiles = execFileSync('git', ['ls-files', '-z', '--', '.env*'], {encoding:'buffer'})
+    .toString().split('\0').filter(Boolean);
+  assert.deepEqual(trackedCredentialFiles, ['.env.example']);
   assert.equal(existsSync(new URL('supabase/migrations/',root)),true);
   assert.ok(read('.env.example').toString().includes('Never use a secret/service_role key'));
 });
