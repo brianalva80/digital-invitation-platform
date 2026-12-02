@@ -1,6 +1,6 @@
 # V26 Guest Architecture
 
-Status: V26.5.1A schema was applied manually in `amplop-s1-staging` per owner evidence. The owner reports the schema, privileges, rollback-only fixture, concurrency and cleanup checks succeeded; this is not agent-executed evidence. V26.5.1B local authentication implementation is authorized. Do not reapply migration `202612010001`, contact Supabase, send real email, configure services or deploy.
+Status: V26.5.1A schema was applied manually in `amplop-s1-staging` per owner evidence. The owner reports the schema, privileges, rollback-only fixture, concurrency and cleanup checks succeeded; this is not agent-executed evidence. Batch 1B locally adds admin operation contracts and server routes in `202612030001_v26_admin_operations.sql`; this draft is unapplied and must be owner-reviewed. Do not reapply `202612010001`, access live credentials, send real email, configure services or deploy.
 
 ## Product and boundaries
 
@@ -39,6 +39,23 @@ For hosted invitations, preserve the exported V14 markup and its animation/audio
 Standalone `.html` export remains self-contained and useful offline, but cannot validate a server token and must not contain real guest lists/tokens/phones. Tokenized access requires HTTP(S) to the protected server boundary. No online RSVP is promised by this design.
 
 ## Proposed backend operations
+
+### Batch 1B approved admin contract additions
+
+Every admin endpoint calls `currentIdentity()` and requires a server-verified `admin` identity. The database RPC independently checks the active `v26_admin_identities` row. Client actor and project scope come only from the verified identity; browser role/account fields are ignored. RPCs are `SECURITY DEFINER`, use an empty search path and are executable only by `service_role`; underlying tables remain RLS/default-deny with direct grants revoked.
+
+| Route | Contract |
+|---|---|
+| `GET /api/v26/admin/accounts` | Active admin only; list account/project status, template, grant/issued counts and non-closed member count. No email or guest PII. |
+| `POST /api/v26/admin/accounts` | Validate email, explicit order reference/site key/template/quota. Provision an Auth user with email unconfirmed (no email sent), then atomically create account, project, membership, quota and audit event. Requires client to complete existing verified email magic-link process before sign-in. |
+| `PATCH /api/v26/admin/accounts/{id}/status` | Admin-only activate/suspend/close; update access membership and project suspension/restoration atomically; append audit. |
+| `PATCH /api/v26/admin/projects/{id}/quota` | Nonzero signed delta with reason; lock quota; enforce `0 <= issued <= granted <= 1,000,000`; positive grant also inserts immutable quota adjustment and audit event. Decrease is allowed only above issued count. |
+| `GET /api/v26/admin/audit` | Bounded latest admin-generated events, no client-actor events. |
+| `GET /api/v26/client/project` | Active client only; derive membership from verified identity; return own project/quota counts, no caller-selected project. |
+
+`order_reference` and stable `site_key` are supplied explicitly by the admin: no generation, commercial numbering, domain or slug policy is defined. Five existing template keys are persisted on the project. Auth provisioning is intentionally unconfirmed and sends no email; email verification remains mandatory for magic-link access. Auth creation and database transaction cannot share a transaction: on RPC failure a newly created Auth user is deleted as compensation; if compensation fails, retry reuses the same email identity and the operator must reconcile an unassigned Auth identity. Project-creation RPC is idempotent for a repeated request UUID.
+
+The existing project schema has no validated wedding-content schema, object storage contract, template adapter, draft revision model, preview renderer or publication payload contract. Therefore Batch 1B lists/selects a template and reports status, but does not persist content, preview or publish. Those controls require an approved canonical content model and existing V14 adapter integration; no fake persistence is used.
 
 All routes are same-origin HTTPS and rate-limited. Require CSRF protection for cookie-based sessions; if using bearer sessions, validate issuer/audience/expiry server-side. Responses use bounded JSON, generic not-found errors for cross-tenant identifiers, and no-store for personal data.
 

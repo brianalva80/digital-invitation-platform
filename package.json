@@ -13,7 +13,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/foundation.test.mjs tests/showcase.test.mjs tests/dashboard.test.mjs tests/cloud.test.mjs tests/payment.test.mjs tests/guests.test.mjs tests/event.test.mjs tests/planning.test.mjs tests/integration-v25.test.mjs",
+    "test": "node --test tests/foundation.test.mjs tests/showcase.test.mjs tests/dashboard.test.mjs tests/cloud.test.mjs tests/payment.test.mjs tests/guests.test.mjs tests/event.test.mjs tests/planning.test.mjs tests/integration-v25.test.mjs tests/v26-auth.test.mjs tests/v26-guests.test.mjs tests/v26-admin.test.mjs tests/v26-content.test.mjs tests/v26-batch-2b.test.mjs",
     "verify:source": "node scripts/verify-v25.mjs"
   },
   "dependencies": {

@@ -71,6 +71,14 @@ Migration `supabase/migrations/202612010001_amplop_v26_schema.sql` creates 11 `v
 
 `supabase/tests/v26_schema_security.sql` is a rollback-only synthetic fixture for catalog/RLS/grant checks and invalid quota, duplicate digest, monotonic slots and cross-project references. It also expects existing V25 relations to remain present; V25 migration files are not edited. Static fixture source is not runtime proof.
 
+## Batch 1B admin operations (additive draft)
+
+Migration `supabase/migrations/202612030001_v26_admin_operations.sql` adds a constrained `template_key` to each project and server-only RPCs for admin account listing, client/project provisioning, account lifecycle, audited signed quota adjustments, audit listing and client-scoped quota summary. Every admin RPC checks the active admin registry identity. The provisioning RPC creates account, single project, initial quota and first client membership in one database transaction and writes a request UUID audit record for retry idempotency. The service provisions a Supabase Auth user as unconfirmed and never sends mail; it compensates failed RPCs by deleting only a user created during that request. Auth and Postgres do not share a transaction, so cleanup failure can leave an unassigned Auth identity; retry resolves the same email before attempting a new identity. Existing identities already mapped to a membership cannot be rebound implicitly.
+
+Quota adjustments lock the quota row, accept a signed nonzero delta with bounded reason, and reject any grant below lifetime-issued slots or beyond the schema maximum. Increases append `v26_admin_quota_adjustments`; every adjustment appends an audit event with before/after/delta/reason. Suspension updates account, non-closed memberships and project status together, blocking subsequent client RPC checks. Client summary resolves the actor membership and joins only its own project.
+
+The five template identifiers are `secret-letter`, `cinematic-romance`, `wedding-editorial`, `enchanted-garden`, and `our-story`. Admin onboarding explicitly supplies order reference and site key; no ordering/key generation or domain policy is inferred. The base schema has no canonical wedding content schema or existing server-side V14 snapshot adapter. Content editing, preview and publication remain blocked until that contract exists; local Admin Studio IndexedDB is not used as server persistence.
+
 Rollback strategy is disable-by-default: disable V26 routes/features and return to the prior app while retaining the additive V26 data. Do not drop tables or erase quota/audit/issued-token history as an automatic rollback.
 
 ## Additive migration and rollback

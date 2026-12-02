@@ -8,3 +8,31 @@ a { color:var(--accent); text-underline-offset:.2em; }
 .primary { display:inline-flex; align-items:center; min-height:44px; padding:.7rem 1.2rem; margin-block:1rem; background:var(--accent); color:#fff; border-radius:.25rem; text-decoration:none; }
 a:focus-visible { outline:3px solid var(--accent); outline-offset:5px; }
 .note { border-inline-start:2px solid var(--line); padding-inline-start:1rem; font-size:.9rem; }
+.v26-page-header,.v26-dashboard-toolbar,.v26-actions { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; }
+.v26-page-header { margin-bottom:2rem; }
+.v26-page-header h1 { margin-block:.25em; }
+.v26-dashboard { width:100%; }
+.v26-quota-summary { display:grid; gap:.15rem; margin-block:1rem; padding:1rem; border-inline-start:3px solid var(--accent); background:#fffaf2; }
+.v26-quota-summary small { font-size:.85rem; opacity:.8; }
+.v26-dashboard-toolbar { padding:1rem; border:1px solid var(--line); border-radius:.5rem; background:#fffaf2; }
+.v26-dashboard label,.v26-guest-form label { display:grid; gap:.35rem; font-size:.9rem; font-weight:600; }
+.v26-dashboard input,.v26-dashboard select { min-height:44px; border:1px solid #a99980; border-radius:.3rem; background:white; padding:.55rem .7rem; color:var(--ink); font:inherit; }
+.v26-search { flex:1 1 14rem; }
+.button { min-height:42px; border:1px solid var(--line); border-radius:.3rem; background:white; color:var(--ink); padding:.55rem .85rem; font:inherit; cursor:pointer; }
+.button.primary { margin:0; border-color:var(--accent); }
+.button:disabled { opacity:.55; cursor:wait; }
+.button.danger { border-color:#a65050; color:#8b3030; }
+.v26-alert,.v26-state,.v26-token-panel,.v26-guest-form { margin-block:1rem; padding:1rem; border:1px solid var(--line); border-radius:.5rem; background:#fffaf2; }
+.v26-alert.error { border-color:#a65050; color:#762626; }
+.v26-alert.success { border-color:#6b896a; color:#315631; }
+.v26-guest-form { display:grid; gap:.8rem; }
+.v26-guest-form h2,.v26-guest-card h2,.v26-state h2 { margin:0; font:normal 1.5rem Georgia,serif; }
+.v26-token-panel { display:grid; grid-template-columns:1fr auto auto; gap:.65rem; align-items:center; }
+.v26-token-panel strong,.v26-token-panel small { grid-column:1/-1; }
+.v26-token-panel small,.v26-footnote { font-size:.85rem; }
+.v26-guest-list { display:grid; gap:.8rem; margin-block:1rem; }
+.v26-guest-card { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem; border:1px solid var(--line); border-radius:.5rem; background:#fffaf2; }
+.v26-guest-info p { margin:.15rem 0; }
+.v26-status { display:inline-block; padding:.1rem .5rem; border-radius:1rem; background:#eee4d4; font-size:.8rem; }
+.v26-footnote { opacity:.8; }
+@media(max-width:620px) { .v26-guest-card { align-items:stretch; flex-direction:column; }.v26-guest-card .v26-actions .button { flex:1 1 8rem; }.v26-token-panel { grid-template-columns:1fr 1fr; }.v26-token-panel input { grid-column:1/-1; }.v26-dashboard-toolbar > label { flex:1 1 100%; } }
